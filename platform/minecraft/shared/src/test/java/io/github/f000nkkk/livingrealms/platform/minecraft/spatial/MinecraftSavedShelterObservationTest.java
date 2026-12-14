@@ -1626,6 +1626,10 @@ final class MinecraftSavedShelterObservationTest {
     void transportStockProofRequiresExactSavedImageAndAllThreeJournalRecords() throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        var stoneHolder = Items.STONE.builtInRegistryHolder();
+        if (!stoneHolder.areComponentsBound()) {
+            stoneHolder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 64).build());
+        }
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         var point = new BlockPoint(0, 64, 0);
         var order = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Order(
@@ -1648,12 +1652,12 @@ final class MinecraftSavedShelterObservationTest {
         cell.addProperty("index", 0);
         cell.add("before", stone.deepCopy());
         cell.add("after", new com.google.gson.JsonObject());
-        var cargo = new com.google.gson.JsonArray();
-        cargo.add(cell);
+        var cargoImage = new com.google.gson.JsonArray();
+        cargoImage.add(cell);
         var image = new com.google.gson.JsonObject();
         image.add("stock_before", before);
         image.add("stock_after", after);
-        image.add("cargo", cargo);
+        image.add("cargo", cargoImage);
         byte[] bytes = image.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         var journal = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.intentPath(directory, selected);
         var admission = journal.resolveSibling(journal.getFileName() + ".admission");

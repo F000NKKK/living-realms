@@ -5500,9 +5500,10 @@ public final class MinecraftRealmZones {
             if (route != null && route.player() == job.owner() && activeCitizenRoutes.remove(job.worker(), route)) {
                 cancelCitizenRouteStep(activeServer, job.worker());
             }
-            if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker)
+            if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker) {
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
                 worker.releaseEmptyWorkCargo();
+            }
         } finally {
             job.memory().close();
         }
