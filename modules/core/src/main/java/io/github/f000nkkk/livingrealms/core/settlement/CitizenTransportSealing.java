@@ -1,0 +1,160 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.Executor;
+
+import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
+
+import static java.util.Objects.requireNonNull;
+
+/** Owner-confined admission; independent cold writes execute without native world access. */
+public final class CitizenTransportSealing implements AutoCloseable {
+    public enum Status { WAITING, SEALED, FAILED, STALE }
+
+    /** In-memory identity, never reconstructed from a journal file. */
+    public static final class Attempt {
+        private final CitizenTransportJournal.Selection selection;
+        private Attempt(CitizenTransportJournal.Selection selection) { this.selection = selection; }
+    }
+
+    private static final class Pending {
+        final Attempt attempt;
+        final SingleFlight<Status> flight;
+        final ScopedWorkQuota.Lease quota;
+        final MemoryReservation memory;
+        Status result = Status.WAITING;
+
+        Pending(Attempt attempt, Executor executor, ScopedWorkQuota.Lease quota, MemoryReservation memory) {
+            this.attempt = attempt;
+            flight = new SingleFlight<>(executor);
+            this.quota = quota;
+            this.memory = memory;
+        }
+
+        void release() {
+            memory.close();
+            quota.close();
+        }
+    }
+
+    private final Thread owner = Thread.currentThread();
+    private final Map<UUID, Pending> active = new LinkedHashMap<>();
+    private final ScopedWorkQuota quota;
+    private final MemoryBudget memory;
+    private final DirectorySync sync;
+    private final Executor executor;
+    private boolean closed;
+
+    public CitizenTransportSealing(ScopedWorkQuota.Limits limits, MemoryBudget memory, DirectorySync sync) {
+        this(limits, memory, sync, Thread::startVirtualThread);
+    }
+
+    CitizenTransportSealing(ScopedWorkQuota.Limits limits, MemoryBudget memory, DirectorySync sync, Executor executor) {
+        quota = new ScopedWorkQuota(limits);
+        this.memory = requireNonNull(memory);
+        this.sync = requireNonNull(sync);
+        this.executor = requireNonNull(executor);
+    }
+
+    /** Trusted unique path. No queued world objects or callback closures leave the owner thread. */
+    public Optional<Attempt> submit(Path path, CitizenTransportJournal.Selection selection, byte[] evidence) {
+        checkOwner();
+        requireNonNull(path);
+        requireNonNull(selection);
+        requireNonNull(evidence);
+        var order = selection.order();
+        if (closed || active.containsKey(order.id()) || evidence.length == 0
+                || evidence.length > CitizenTransportJournal.MAX_EVIDENCE_BYTES) return Optional.empty();
+        var lease = quota.acquire(new ScopedWorkQuota.Scope(order.kingdom(), order.settlement())).orElse(null);
+        if (lease == null) return Optional.empty();
+        if (!lease.bindResident(selection.worker())) {
+            lease.close();
+            return Optional.empty();
+        }
+        // Journal readback, detached copies and bounded header/checksum scratch.
+        var reservation = memory.reserve(8L * evidence.length + 32_768).ok().toOptional().orElse(null);
+        if (reservation == null) {
+            lease.close();
+            return Optional.empty();
+        }
+        var attempt = new Attempt(selection);
+        var pending = new Pending(attempt, executor, lease, reservation);
+        try {
+            var bytes = evidence.clone();
+            var target = path.toAbsolutePath();
+            var host = sync;
+            pending.flight.submit(() -> {
+                try {
+                    CitizenTransportJournal.seal(target, selection, bytes, host);
+                    return Status.SEALED;
+                } catch (IOException | RuntimeException error) {
+                    return Status.FAILED;
+                }
+            });
+            active.put(order.id(), pending);
+            return Optional.of(attempt);
+        } catch (RuntimeException | Error failure) {
+            pending.release();
+            throw failure;
+        }
+    }
+
+    private Pending find(Attempt attempt) {
+        var pending = active.get(requireNonNull(attempt).selection.order().id());
+        return pending != null && pending.attempt == attempt ? pending : null;
+    }
+
+    /** Poll does not consume, block, or authorize a native effect. */
+    public Status poll(Attempt attempt) {
+        checkOwner();
+        var pending = find(attempt);
+        if (pending == null) return Status.STALE;
+        if (pending.result == Status.WAITING) {
+            try {
+                pending.result = pending.flight.poll().toOptional().orElse(Status.WAITING);
+            } catch (RuntimeException failure) {
+                pending.result = Status.FAILED;
+            }
+        }
+        return pending.result;
+    }
+
+    /** Consume a completed attempt exactly once, bound to its independent selection. */
+    public Status take(Attempt attempt, CitizenTransportJournal.Selection expected) {
+        checkOwner();
+        if (!requireNonNull(attempt).selection.equals(expected)) return Status.STALE;
+        var status = poll(attempt);
+        if (status == Status.SEALED || status == Status.FAILED) {
+            active.remove(expected.order().id()).release();
+        }
+        return status;
+    }
+
+    private void checkOwner() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("Transport sealing owner mismatch");
+    }
+
+    /** Drain accepted writes at shutdown; never delete journal evidence. */
+    @Override public void close() {
+        checkOwner();
+        closed = true;
+        for (var pending : active.values()) {
+            try {
+                if (pending.flight.isOccupied()) pending.flight.await();
+            } catch (RuntimeException failure) {
+                // A failed worker cannot grant publication permission.
+            } finally {
+                pending.release();
+            }
+        }
+        active.clear();
+    }
+}

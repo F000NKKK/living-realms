@@ -129,22 +129,104 @@ public final class CitizenEntity extends PathfinderMob {
                 && pockets.reserveTransport(getUUID(), ticket.order().id(), sample, ticket.order().units());
     }
 
-    /** Only the owner-thread host may call after fresh stock authorization and arrival checks. */
+    /** Owner-confined native plan paired with one detached journal attempt. */
+    public static final class PreparedTransport {
+        private final CitizenEntity worker;
+        private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket;
+        private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing;
+        private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Attempt attempt;
+        private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selection;
+        private final ResidentStockTransfer.Plan plan;
+        private final ItemStack sample;
+
+        private PreparedTransport(CitizenEntity worker,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Attempt attempt,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selection,
+                ResidentStockTransfer.Plan plan, ItemStack sample) {
+            this.worker = worker;
+            this.ticket = ticket;
+            this.sealing = sealing;
+            this.attempt = attempt;
+            this.selection = selection;
+            this.plan = plan;
+            this.sample = sample.copy();
+        }
+    }
+
+    /** Host authenticates designation and arrival, and supplies a trusted unique journal path. */
+    public java.util.Optional<PreparedTransport> prepareTransport(
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
+            net.minecraft.world.level.block.entity.BarrelBlockEntity barrel, ItemStack sample,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer transfer,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing,
+            java.nio.file.Path journalPath) {
+        if (!transportEndpoint(ticket, barrel, sample, transfer)
+                || orders.current(ticket.order().id()).orElse(null) != ticket) return java.util.Optional.empty();
+        var phase = ticket.phase();
+        var pickup = transfer == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP;
+        if (pickup ? phase != io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Phase.TO_SOURCE
+                : phase != io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Phase.CARRYING
+                    && phase != io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Phase.RECOVERY)
+            return java.util.Optional.empty();
+        var plan = ResidentStockTransfer.prepare(barrel, pockets, getUUID(), ticket.order().id(), sample,
+                ticket.order().units(), pickup ? ResidentStockTransfer.Direction.PICKUP : ResidentStockTransfer.Direction.DEPOSIT);
+        if (plan.isEmpty()) return java.util.Optional.empty();
+        var selected = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
+                ticket.order(), getUUID(), transfer);
+        var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE,
+                ((ServerLevel) level()).registryAccess());
+        var encoded = ResidentTransferEvidence.CODEC.encodeStart(ops, plan.orElseThrow().evidence()).result();
+        if (encoded.isEmpty()) return java.util.Optional.empty();
+        byte[] bytes = encoded.orElseThrow().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return sealing.submit(journalPath, selected, bytes)
+                .map(attempt -> new PreparedTransport(this, ticket, sealing, attempt, selected, plan.orElseThrow(), sample));
+    }
+
+    /**
+     * Host reauthenticates designation and committed arrival on each poll.
+     * If authorization is lost, pass false and drain the attempt without applying.
+     * Empty means waiting or stale; never start another native attempt from that alone.
+     */
     public java.util.Optional<io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome>
-            transferTransport(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            finishTransport(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            PreparedTransport prepared, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
+            boolean authorized) {
+        if (prepared.worker != this || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread())
+            return java.util.Optional.empty();
+        var status = prepared.sealing.take(prepared.attempt, prepared.selection);
+        if (status == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Status.WAITING
+                || status == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Status.STALE)
+            return java.util.Optional.empty();
+        var ticket = prepared.ticket;
+        var transfer = prepared.selection.transfer();
+        if (status != io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Status.SEALED
+                || !authorized || !transportEndpoint(ticket, barrel, prepared.sample, transfer)) {
+            return orders.execute(ticket, transfer,
+                    () -> io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.UNCERTAIN);
+        }
+        return orders.execute(ticket, transfer, () -> {
+            var outcome = ResidentStockTransfer.apply(world, barrel, prepared.plan);
+            // A sealed but stale before-image must be reconciled, not silently retried.
+            return outcome == ResidentStockTransfer.Outcome.NO_EFFECT
+                    ? io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.UNCERTAIN
+                    : ResidentStockTransfer.complete(outcome, pockets, ticket, transfer);
+        });
+    }
+
+    private boolean transportEndpoint(
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
             net.minecraft.world.level.block.entity.BarrelBlockEntity barrel, ItemStack sample,
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer transfer) {
-        if (!transportTicket(ticket, sample) || barrel == null || barrel.getLevel() != level()
-                || transfer == null) return java.util.Optional.empty();
+        if (!transportTicket(ticket, sample) || barrel == null || barrel.getLevel() != level() || transfer == null)
+            return false;
         var endpoint = transfer == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP
                 ? ticket.order().source() : ticket.order().destination();
         var pos = barrel.getBlockPos();
-        if (pos.getX() != endpoint.x() || pos.getY() != endpoint.y() || pos.getZ() != endpoint.z()
-                || distanceToSqr(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5) > 6.25)
-            return java.util.Optional.empty();
-        return orders.execute(ticket, transfer, () -> ResidentStockTransfer.execute(
-                (ServerLevel) level(), barrel, pockets, ticket, sample, transfer));
+        return pos.getX() == endpoint.x() && pos.getY() == endpoint.y() && pos.getZ() == endpoint.z()
+                && distanceToSqr(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5) <= 6.25;
     }
 
     private boolean transportTicket(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
