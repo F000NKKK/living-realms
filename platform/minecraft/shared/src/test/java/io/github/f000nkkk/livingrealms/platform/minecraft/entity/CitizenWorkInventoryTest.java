@@ -1,0 +1,58 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.entity;
+
+import java.util.UUID;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenWorkInventoryTest {
+    private static final UUID HOME = new UUID(0, 1);
+    private static final UUID RESIDENT = new UUID(0, 2);
+
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    private static ItemStack stack(Item item, int count) {
+        return new ItemStack(Holder.direct(item, DataComponentMap.builder()
+                .set(DataComponents.MAX_STACK_SIZE, 64).build()), count);
+    }
+
+    @Test
+    void recreatedProjectionBorrowsSameRealSlotWithoutDuplicatingCargo() {
+        var inventory = new CitizenWorkInventory();
+        var original = inventory.bind(RESIDENT, HOME);
+        assertNotNull(original);
+        original.setItem(0, stack(Items.WHEAT, 12));
+        var recreated = inventory.bind(RESIDENT, HOME);
+        assertSame(original, recreated);
+        assertEquals(12, recreated.getItem(0).getCount());
+        assertNull(inventory.bind(RESIDENT, new UUID(0, 3)));
+        var other = inventory.bind(new UUID(0, 4), HOME);
+        assertTrue(other.getItem(0).isEmpty());
+        recreated.setItem(0, ItemStack.EMPTY);
+        assertTrue(original.getItem(0).isEmpty());
+    }
+
+    @Test
+    void emptySlotsAreNotWrittenToTheWorldArchive() {
+        var inventory = new CitizenWorkInventory();
+        assertNotNull(inventory.bind(RESIDENT, HOME));
+        var encoded = CitizenWorkInventory.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE,
+                inventory).getOrThrow().getAsJsonObject();
+        assertEquals(0, encoded.getAsJsonArray("cargo").size());
+        var restored = CitizenWorkInventory.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE, encoded).getOrThrow();
+        assertTrue(restored.bind(RESIDENT, HOME).getItem(0).isEmpty());
+    }
+}
