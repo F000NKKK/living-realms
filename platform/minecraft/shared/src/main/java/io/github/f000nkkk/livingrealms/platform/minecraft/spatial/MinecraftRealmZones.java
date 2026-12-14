@@ -1330,6 +1330,10 @@ public final class MinecraftRealmZones {
                         .then(Commands.argument("carrier", StringArgumentType.word())
                                 .executes(context -> reviewMealCargo(context.getSource().getPlayerOrException(),
                                         StringArgumentType.getString(context, "carrier")))))
+                .then(Commands.literal("return_orphan")
+                        .then(Commands.argument("carrier", StringArgumentType.word())
+                                .executes(context -> returnOrphanMealCargo(context.getSource().getPlayerOrException(),
+                                        StringArgumentType.getString(context, "carrier")))))
                 .then(Commands.literal("confirm")
                         .then(Commands.argument("ticket", StringArgumentType.word())
                                 .then(Commands.literal("in_custody")
@@ -1365,6 +1369,41 @@ public final class MinecraftRealmZones {
                         + " resident=" + citizens.isResident(settlement.id(), held.carrier())));
             }
             return 1;
+        });
+    }
+
+    /** Explicit owner recovery, never a remote or automatic transfer for an unloaded resident. */
+    private int returnOrphanMealCargo(ServerPlayer player, String carrier) {
+        if (!privateScaffoldOwner(player)) return settlementFeedback(player, "unavailable");
+        final UUID id;
+        try { id = UUID.fromString(carrier); }
+        catch (IllegalArgumentException invalid) { return settlementFeedback(player, "unavailable"); }
+        return withOwnedFoundingMarker(player, (settlement, marker) -> {
+            var ledger = foodRations.toOptional().orElse(null);
+            var receipt = authorizedMealStock(player, settlement, marker);
+            var held = ledger == null ? null : ledger.visibleCargo(id, settlement.id());
+            if (held == null || receipt == null || citizens.isDirty() || settlements.isDirty()
+                    || citizens.isResident(settlement.id(), id) || mealVisits.busy(id)
+                    || activeCitizenRoutes.containsKey(id) || activeCitizenSteps.containsKey(id)
+                    || !withinPickupReach(player, receipt.point()))
+                return settlementFeedback(player, "unavailable");
+            var barrel = new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(receipt.point());
+            if (barrel == null) return settlementFeedback(player, "unavailable");
+            try {
+                if (!ledger.returnToStock(receipt, held, barrel)) {
+                    player.sendSystemMessage(Component.literal("Orphan meal return refused: stock changed or full. Cargo retained."));
+                    return 0;
+                }
+                ledger.queueSave(activeServer);
+                LOGGER.info("Owner {} returned confirmed orphan meal cargo: {}", player.getUUID(), describeMealCargo(held));
+                player.sendSystemMessage(Component.literal("Orphan meal returned to stock; no nutrition credited."));
+                return 1;
+            } catch (RuntimeException error) {
+                ledger.queueSave(activeServer);
+                LOGGER.error("Cannot confirm orphan meal return", error);
+                player.sendSystemMessage(Component.literal("Orphan meal return failed; inspect cargo status before retrying."));
+                return 0;
+            }
         });
     }
 
