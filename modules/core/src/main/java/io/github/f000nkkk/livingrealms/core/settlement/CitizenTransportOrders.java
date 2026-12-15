@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.HashMap;
@@ -77,6 +78,12 @@ public final class CitizenTransportOrders {
     private final ScopedWorkQuota.Limits limits;
     private final Set<UUID> publishing = new HashSet<>();
     private final LinkedHashSet<UUID> releasedOrders = new LinkedHashSet<>();
+    private final EnumMap<Priority, LinkedHashSet<UUID>> queuedOrders = new EnumMap<>(Priority.class);
+    // Weighted round robin: urgent gets more turns, but normal and low never starve.
+    private static final List<Priority> DISPATCH_TURNS = List.of(
+            Priority.URGENT, Priority.NORMAL, Priority.URGENT, Priority.LOW,
+            Priority.URGENT, Priority.NORMAL, Priority.URGENT);
+    private int dispatchTurn;
     private final Map<UUID, Transfer> uncertainTransfers = new HashMap<>();
     private long revision;
 
@@ -85,6 +92,7 @@ public final class CitizenTransportOrders {
     public CitizenTransportOrders(ScopedWorkQuota.Limits limits) {
         this.limits = requireNonNull(limits);
         quota = new ScopedWorkQuota(limits);
+        for (var priority : Priority.values()) queuedOrders.put(priority, new LinkedHashSet<>());
     }
 
     public ScopedWorkQuota.Limits limits() { return limits; }
@@ -229,6 +237,7 @@ public final class CitizenTransportOrders {
         if (lease.isEmpty()) return false;
         leases.put(order.id(), lease.orElseThrow());
         entries.put(order.id(), new Ticket(order, null, Phase.QUEUED));
+        queuedOrders.get(order.priority()).add(order.id());
         scopes.computeIfAbsent(scope(order), ignored -> new LinkedHashSet<>()).add(order.id());
         revision++;
         return true;
@@ -255,6 +264,26 @@ public final class CitizenTransportOrders {
         }
         result.sort(Comparator.comparing(Order::priority));
         return List.copyOf(result);
+    }
+
+    /**
+     * One queued proposal per call. Bounded by the fixed priority schedule,
+     * not the number of orders or residents. Rotation is not a persisted
+     * state change and grants no right to mutate native inventory.
+     */
+    public synchronized Optional<Ticket> nextDispatchCandidate() {
+        for (int attempt = 0; attempt < DISPATCH_TURNS.size(); attempt++) {
+            var priority = DISPATCH_TURNS.get(dispatchTurn);
+            dispatchTurn = (dispatchTurn + 1) % DISPATCH_TURNS.size();
+            var ids = queuedOrders.get(priority);
+            var cursor = ids.iterator();
+            if (!cursor.hasNext()) continue;
+            var id = cursor.next();
+            cursor.remove();
+            ids.add(id);
+            return Optional.of(entries.get(id));
+        }
+        return Optional.empty();
     }
 
     /** One fair retirement candidate, without a world scan or snapshot allocation. */
@@ -289,12 +318,23 @@ public final class CitizenTransportOrders {
         var order = ticket.order();
         entries.remove(order.id());
         releasedOrders.remove(order.id());
+        queuedOrders.get(order.priority()).remove(order.id());
         var key = scope(order);
         var ids = scopes.get(key);
         ids.remove(order.id());
         if (ids.isEmpty()) scopes.remove(key);
         leases.remove(order.id()).close();
         revision++;
+    }
+
+    /**
+     * Admission of a current proposal, never a reused order UUID or a stale
+     * preflight. Host must revalidate all physical observations on this owner turn.
+     */
+    public synchronized Optional<Ticket> assign(Ticket expected, UUID worker,
+            int available, int room, int carrierRoom) {
+        if (expected == null || !held(expected, Phase.QUEUED)) return Optional.empty();
+        return assign(expected.order().id(), worker, available, room, carrierRoom);
     }
 
     /** Fresh exact-resource stock, destination and resident capacity from the host; not a native inventory lock. */
@@ -321,6 +361,8 @@ public final class CitizenTransportOrders {
     private Ticket replace(Ticket previous, UUID worker, Phase phase) {
         var next = new Ticket(previous.order(), worker, phase);
         entries.put(previous.order().id(), next);
+        if (previous.phase() == Phase.QUEUED) queuedOrders.get(previous.order().priority()).remove(previous.order().id());
+        if (phase == Phase.QUEUED) queuedOrders.get(previous.order().priority()).add(previous.order().id());
         if (previous.phase() == Phase.RELEASE_CONFIRMED) releasedOrders.remove(previous.order().id());
         if (phase == Phase.RELEASE_CONFIRMED) releasedOrders.add(previous.order().id());
         revision++;

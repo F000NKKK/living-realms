@@ -56,6 +56,35 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void dispatchRotatesPrioritiesAndRejectsStaleQueuedCapabilities() {
+        var orders = new CitizenTransportOrders();
+        var urgent = order(1, 0, 1, URGENT);
+        var second = order(2, 2, 3, URGENT);
+        var normal = order(3, 4, 5, NORMAL);
+        var low = order(4, 6, 7, LOW);
+        for (var candidate : List.of(urgent, second, normal, low)) assertTrue(orders.submit(candidate));
+        var proposed = orders.nextDispatchCandidate().orElseThrow();
+        assertEquals(urgent, proposed.order());
+        assertEquals(normal, orders.nextDispatchCandidate().orElseThrow().order());
+        assertEquals(second, orders.nextDispatchCandidate().orElseThrow().order());
+        assertEquals(low, orders.nextDispatchCandidate().orElseThrow().order());
+        var assigned = orders.assign(proposed, id(90), 3, 3, 3).orElseThrow();
+        assertTrue(orders.interrupt(assigned));
+        assertTrue(orders.assign(proposed, id(91), 3, 3, 3).isEmpty());
+        var fresh = orders.current(urgent.id()).orElseThrow();
+        assertNotSame(proposed, fresh);
+        assertTrue(orders.cancelQueued(fresh));
+        assertTrue(orders.submit(urgent));
+        assertTrue(orders.assign(fresh, id(91), 3, 3, 3).isEmpty());
+        var restored = CitizenTransportOrders.restore(orders.limits(), orders.snapshot()).orElseThrow();
+        assertEquals(second, restored.nextDispatchCandidate().orElseThrow().order());
+        assertEquals(normal, restored.nextDispatchCandidate().orElseThrow().order());
+        assertEquals(urgent, restored.nextDispatchCandidate().orElseThrow().order());
+        assertEquals(low, restored.nextDispatchCandidate().orElseThrow().order());
+        assertTrue(new CitizenTransportOrders().nextDispatchCandidate().isEmpty());
+    }
+
+    @Test
     void multiStackOrdersRequireActualCarrierCapacityAndCompleteConfirmation() {
         var orders = new CitizenTransportOrders();
         var order = new CitizenTransportOrders.Order(id(1), id(10), id(100), WORLD,
