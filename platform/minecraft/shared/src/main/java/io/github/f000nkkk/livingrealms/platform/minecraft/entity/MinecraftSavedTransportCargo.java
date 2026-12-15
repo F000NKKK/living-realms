@@ -157,6 +157,20 @@ public final class MinecraftSavedTransportCargo {
     }
 
     /**
+     * Cold no-publication rollback, including an unloaded resident. Never clear
+     * a nonempty or foreign claim. The exact quarantined capability must come
+     * from the reconciled startup scan, not from an arbitrary empty inventory.
+     */
+    public static boolean recoverUnstarted(net.minecraft.server.MinecraftServer server,
+            CitizenTransportOrders orders, CitizenTransportOrders.Ticket expected) {
+        if (!server.isSameThread() || !orders.unstartedRecoveryReady(expected)) return false;
+        var inventory = CitizenPocketInventory.open(server);
+        if (inventory == null || !inventory.releaseUnpublishedTransport(expected.worker(), expected.order().id())
+                || inventory.hasClaim(expected.order().id())) return false;
+        return orders.requeueUnstarted(expected);
+    }
+
+    /**
      * Independent persistence barrier for restart after some or all journal
      * records have been deleted. A missing, stale or invalid file is not proof
      * of released custody. Native write exclusion is required throughout.

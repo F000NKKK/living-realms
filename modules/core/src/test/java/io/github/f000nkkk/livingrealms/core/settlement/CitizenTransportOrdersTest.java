@@ -85,6 +85,36 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void onlyReconciledUnstartedRowsCanRequeueAndKeepColdEvidenceAcrossCheckpoint() {
+        var source = new CitizenTransportOrders();
+        var a = order(1, 0, 1, NORMAL);
+        var b = order(2, 2, 3, NORMAL);
+        assertTrue(source.submit(a));
+        assertTrue(source.submit(b));
+        var one = source.assign(a.id(), id(90), 3, 3, 3).orElseThrow();
+        var two = source.assign(b.id(), id(91), 3, 3, 3).orElseThrow();
+        assertTrue(source.abandonPublication(source.holdPublication(two, CitizenTransportOrders.Transfer.PICKUP).orElseThrow()));
+        var rows = source.snapshot();
+        var plain = CitizenTransportOrders.restore(source.limits(), rows).orElseThrow();
+        assertTrue(plain.nextUnstartedCandidate().isEmpty());
+        assertFalse(plain.requeueUnstarted(plain.current(a.id()).orElseThrow()));
+        var cold = CitizenTransportOrders.restoreReconciled(source.limits(), rows).orElseThrow();
+        var ticket = cold.nextUnstartedCandidate().orElseThrow();
+        assertEquals(UNCERTAIN, ticket.phase());
+        assertTrue(cold.ownsWorker(id(90)));
+        assertFalse(cold.transferReady(ticket));
+        assertFalse(cold.requeueUnstarted(one));
+        assertEquals(TO_SOURCE, cold.snapshot().stream().filter(row -> row.order().equals(a)).findFirst().orElseThrow().phase());
+        assertEquals(b, cold.nextReviewCandidate().orElseThrow().order());
+        assertTrue(cold.requeueUnstarted(ticket));
+        assertFalse(cold.requeueUnstarted(ticket));
+        assertFalse(cold.ownsWorker(id(90)));
+        assertTrue(cold.ownsWorker(id(91)));
+        assertEquals(QUEUED, cold.current(a.id()).orElseThrow().phase());
+        assertTrue(cold.nextUnstartedCandidate().isEmpty());
+    }
+
+    @Test
     void recoveryAndCarryingIndexesRotateWithoutRevivingStaleTickets() {
         var orders = new CitizenTransportOrders();
         var a = order(1, 0, 1, NORMAL);

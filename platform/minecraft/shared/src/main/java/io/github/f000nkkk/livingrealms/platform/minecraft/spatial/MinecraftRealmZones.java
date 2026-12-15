@@ -1107,6 +1107,7 @@ public final class MinecraftRealmZones {
             transportRecovery.poll(8, order -> transportScope(server, order), this::requestSave, this::transportFailure);
             if (uiTick % 20 == 1) transportRecovery.begin(transportSealing,
                     order -> transportScope(server, order), this::transportFailure);
+            if (uiTick % 20 == 3) recoverUnstartedTransport(server);
             if (uiTick % 8 != 2 || lastCitizenPathTick == uiTick || settlements.isDirty() || citizens.isDirty()) return;
             if (transportRecovery.resume(citizens, transportRoutes, transportTransfers, transportSealing,
                     citizenMotionReservations, citizenArrivalFacing, order -> transportScope(server, order),
@@ -1114,6 +1115,16 @@ public final class MinecraftRealmZones {
         } catch (RuntimeException failure) {
             transportFailure(failure);
         }
+    }
+
+    /** One cold reservation rollback per second; no player or loaded projection required. */
+    private void recoverUnstartedTransport(MinecraftServer server) {
+        var ticket = transportOrders.nextUnstartedCandidate().orElse(null);
+        if (ticket == null || !transportRowAuthorized(
+                new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.SavedOrder(
+                        ticket.order(), ticket.worker(), ticket.phase()))) return;
+        if (io.github.f000nkkk.livingrealms.platform.minecraft.entity.MinecraftSavedTransportCargo
+                .recoverUnstarted(server, transportOrders, ticket)) requestSave();
     }
 
     private void transportFailure(RuntimeException failure) {

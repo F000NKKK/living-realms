@@ -297,7 +297,7 @@ final class MinecraftTransportArchive extends SavedData {
             if (!reconciled.stream().allMatch(authorized)) {
                 throw new IllegalStateException("Transport recovery membership validation failed");
             }
-            var restored = CitizenTransportOrders.restore(limits, reconciled)
+            var restored = CitizenTransportOrders.restoreReconciled(limits, reconciled)
                     .orElseThrow(() -> new IllegalStateException("Transport recovery quota or claim conflict"));
             recoveryRoot = null;
             return Optional.of(restored);

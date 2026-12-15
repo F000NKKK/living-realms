@@ -79,6 +79,8 @@ public final class CitizenTransportOrders {
     private final Set<UUID> publishing = new HashSet<>();
     private final LinkedHashSet<UUID> releasedOrders = new LinkedHashSet<>();
     private final LinkedHashSet<UUID> reviewOrders = new LinkedHashSet<>();
+    // Cold TO_SOURCE rows without any admission/intent/receipt, still holding all claims.
+    private final LinkedHashSet<UUID> coldUnstarted = new LinkedHashSet<>();
     private final LinkedHashMap<UUID, Integer> carryingProbes = new LinkedHashMap<>();
     private final EnumMap<Priority, LinkedHashSet<UUID>> queuedOrders = new EnumMap<>(Priority.class);
     // Weighted round robin: urgent gets more turns, but normal and low never starve.
@@ -185,7 +187,8 @@ public final class CitizenTransportOrders {
     public synchronized List<SavedOrder> snapshot() {
         var result = new ArrayList<SavedOrder>(entries.size());
         for (var entry : entries.values()) {
-            var phase = publishing.contains(entry.order().id()) ? Phase.UNCERTAIN : entry.phase();
+            var phase = publishing.contains(entry.order().id()) ? Phase.UNCERTAIN
+                    : coldUnstarted.contains(entry.order().id()) ? Phase.TO_SOURCE : entry.phase();
             result.add(new SavedOrder(entry.order(), entry.worker(), phase,
                     Optional.ofNullable(uncertainTransfers.get(entry.order().id()))));
         }
@@ -198,6 +201,22 @@ public final class CitizenTransportOrders {
      * No inventory mutation, identity authentication or cross-file crash guarantee.
      */
     public static Optional<CitizenTransportOrders> restore(ScopedWorkQuota.Limits limits, List<SavedOrder> saved) {
+        return restoreInternal(limits, saved, false);
+    }
+
+    /**
+     * Only for cold rows returned by a successful complete CitizenTransportRecovery.reconcile
+     * scan, before any native publication can run. A remaining TO_SOURCE row without a
+     * transfer selection has no matching journal records. Keep it quarantined until the
+     * host proves the exact resident's reservation absent or exclusively empty.
+     * Plain checkpoint decode never grants this capability.
+     */
+    public static Optional<CitizenTransportOrders> restoreReconciled(ScopedWorkQuota.Limits limits, List<SavedOrder> saved) {
+        return restoreInternal(limits, saved, true);
+    }
+
+    private static Optional<CitizenTransportOrders> restoreInternal(ScopedWorkQuota.Limits limits,
+            List<SavedOrder> saved, boolean reconciled) {
         requireNonNull(saved);
         var domain = new CitizenTransportOrders(limits);
         if (saved.size() > limits.world()) return Optional.empty();
@@ -215,6 +234,10 @@ public final class CitizenTransportOrders {
                 continue;
             }
             domain.replace(ticket.orElseThrow(), row.worker(), Phase.UNCERTAIN);
+            if (reconciled && row.phase() == Phase.TO_SOURCE && row.uncertainTransfer().isEmpty()) {
+                domain.coldUnstarted.add(order.id());
+                domain.reviewOrders.remove(order.id());
+            }
             // A confirmed in-memory delivery is not proof of durable native custody.
             // Re-observe the independently selected deposit after cold restore.
             if (row.phase() == Phase.DELIVERY_CONFIRMED) {
@@ -317,6 +340,35 @@ public final class CitizenTransportOrders {
         return Optional.of(new DispatchProbe(ticket, (int) (cursor % residents), (int) (cursor / residents)));
     }
 
+    /** One fair cold no-publication candidate, without a world scan. */
+    public synchronized Optional<Ticket> nextUnstartedCandidate() {
+        var cursor = coldUnstarted.iterator();
+        if (!cursor.hasNext()) return Optional.empty();
+        var id = cursor.next();
+        cursor.remove();
+        coldUnstarted.add(id);
+        return Optional.of(entries.get(id));
+    }
+
+    public synchronized boolean unstartedRecoveryReady(Ticket expected) {
+        return expected != null && held(expected, Phase.UNCERTAIN)
+                && coldUnstarted.contains(expected.order().id())
+                && !uncertainTransfers.containsKey(expected.order().id());
+    }
+
+    /**
+     * Host has proved all physical claims for the exact order absent on the same
+     * owner turn (after releasing only exclusive, empty cold reservations).
+     * No item or filesystem mutation here, no pickup replay, and no new ticket
+     * for the previous worker. All subsequent dispatch must preflight again.
+     */
+    public synchronized boolean requeueUnstarted(Ticket expected) {
+        if (!unstartedRecoveryReady(expected)) return false;
+        releaseAssignment(expected);
+        replace(expected, null, Phase.QUEUED);
+        return true;
+    }
+
     /** One bounded recovery observation; the selected direction remains independent of disk content. */
     public synchronized Optional<Ticket> nextReviewCandidate() {
         var cursor = reviewOrders.iterator();
@@ -372,6 +424,7 @@ public final class CitizenTransportOrders {
         entries.remove(order.id());
         releasedOrders.remove(order.id());
         reviewOrders.remove(order.id());
+        coldUnstarted.remove(order.id());
         carryingProbes.remove(order.id());
         queuedOrders.get(order.priority()).remove(order.id());
         dispatchProbes.remove(order.id());
@@ -424,7 +477,10 @@ public final class CitizenTransportOrders {
         if (phase == Phase.QUEUED) queuedOrders.get(previous.order().priority()).add(previous.order().id());
         if (previous.phase() == Phase.RELEASE_CONFIRMED) releasedOrders.remove(previous.order().id());
         if (phase == Phase.RELEASE_CONFIRMED) releasedOrders.add(previous.order().id());
-        if (previous.phase() == Phase.UNCERTAIN) reviewOrders.remove(previous.order().id());
+        if (previous.phase() == Phase.UNCERTAIN) {
+            reviewOrders.remove(previous.order().id());
+            coldUnstarted.remove(previous.order().id());
+        }
         if (phase == Phase.UNCERTAIN) reviewOrders.add(previous.order().id());
         if (previous.phase() == Phase.CARRYING) carryingProbes.remove(previous.order().id());
         if (phase == Phase.CARRYING) carryingProbes.put(previous.order().id(), 0);
