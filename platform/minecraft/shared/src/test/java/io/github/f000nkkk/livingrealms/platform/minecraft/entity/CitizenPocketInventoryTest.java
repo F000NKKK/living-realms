@@ -48,6 +48,41 @@ final class CitizenPocketInventoryTest {
     }
 
     @Test
+    void orphanSweepReleasesOnlyExclusiveEmptyColdCellsAndPreservesLegacyAndCargo() {
+        var empty = new UUID(0, 100);
+        var occupied = new UUID(0, 101);
+        var foreign = new UUID(0, 102);
+        var blocked = new UUID(0, 103);
+        var fresh = new UUID(0, 104);
+        var mixed = new UUID(0, 105);
+        var pockets = new CitizenPocketInventory();
+        assertTrue(pockets.reserve(FIRST, empty, List.of(0, 1)));
+        assertTrue(pockets.reserve(FIRST, occupied, List.of(2, 3)));
+        assertTrue(pockets.replaceClaimed(FIRST, occupied, 2, ItemStack.EMPTY, new ItemStack(Items.COBBLESTONE, 5)));
+        assertTrue(pockets.reserve(FIRST, foreign, List.of(4)));
+        assertTrue(pockets.reserve(SECOND, foreign, List.of(4)));
+        assertTrue(pockets.reserve(FIRST, blocked, List.of(5)));
+        assertTrue(pockets.reserve(FIRST, mixed, List.of(6)));
+        var work = pockets.workView(FIRST, new UUID(0, 200));
+        assertTrue(work.prepare());
+        var restored = roundTrip(pockets);
+        assertTrue(restored.reserve(FIRST, fresh, List.of(10)));
+        assertTrue(restored.reserve(FIRST, mixed, List.of(11)));
+        assertEquals(2, restored.recoverColdOrphans(id -> !id.equals(blocked)));
+        assertFalse(restored.hasClaim(empty));
+        assertTrue(restored.hasClaim(occupied));
+        assertEquals(5, restored.slot(FIRST, 2).getCount());
+        assertTrue(restored.hasClaim(foreign));
+        assertTrue(restored.hasClaim(blocked));
+        assertTrue(restored.hasClaim(fresh));
+        assertTrue(restored.hasClaim(mixed));
+        assertEquals(0, restored.recoverColdOrphans(id -> true));
+        assertTrue(restored.hasClaim(foreign));
+        assertEquals(0, restored.recoverColdOrphans(id -> true));
+        assertTrue(restored.workView(FIRST, new UUID(0, 200)).prepare());
+    }
+
+    @Test
     void multipleLooseDropsRemainSeparateAndSnapshotsDoNotAlias() {
         var pockets = new CitizenPocketInventory();
         var sticks = stack(Items.STICK, 5, 64);

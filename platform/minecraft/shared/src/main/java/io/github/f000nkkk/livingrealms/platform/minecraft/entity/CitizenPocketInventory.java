@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -61,11 +62,14 @@ final class CitizenPocketInventory extends SavedData {
     private static final class Inventory {
         final SimpleContainer slots = new SimpleContainer(SLOTS);
         final UUID[] claims = new UUID[SLOTS];
+        // Only slots from the decoded archive. Any later claim change invalidates its bit.
+        long coldTransportMask;
         int selected;
         UUID workSettlement;
     }
 
     private final Map<UUID, Inventory> rows = new LinkedHashMap<>();
+    private final LinkedHashSet<UUID> coldTransportResidents = new LinkedHashSet<>();
     // Derived only from the authoritative cells; no separately persisted counter.
     private final Map<UUID, Integer> claimCounts = new HashMap<>();
 
@@ -126,6 +130,11 @@ final class CitizenPocketInventory extends SavedData {
                 if (!stack.isEmpty() && !MinecraftWorkCargo.recoverable(stack))
                     return DataResult.error(() -> "Invalid resident work stack");
             }
+            for (int index = 0; index < SLOTS; index++) {
+                var claim = inventory.claims[index];
+                if (claim != null && !workClaim.equals(claim)) inventory.coldTransportMask |= 1L << index;
+            }
+            if (inventory.coldTransportMask != 0) pockets.coldTransportResidents.add(row.resident());
             if (workCount != (inventory.workSettlement == null ? 0 : 1))
                 return DataResult.error(() -> "Invalid resident work claim");
             if (pockets.rows.putIfAbsent(row.resident(), inventory) != null)
@@ -419,6 +428,7 @@ final class CitizenPocketInventory extends SavedData {
     private void setClaim(Inventory inventory, int index, UUID next) {
         var previous = inventory.claims[index];
         if (java.util.Objects.equals(previous, next)) return;
+        inventory.coldTransportMask &= ~(1L << index);
         if (previous != null) {
             int remaining = claimCounts.get(previous) - 1;
             if (remaining == 0) claimCounts.remove(previous);
@@ -426,6 +436,47 @@ final class CitizenPocketInventory extends SavedData {
         }
         if (next != null) claimCounts.merge(next, 1, Math::addExact);
         inventory.claims[index] = next;
+    }
+
+    /**
+     * At most one resident (36 slots) per owner turn, from the cold decode only.
+     * Every cell for an order must still be cold, exclusively held by this resident
+     * and empty. Unknown, nonempty, mixed or foreign claims remain untouched.
+     * The supplied predicate must be a pure observation of a reconciled domain.
+     * A rejected row is not repeatedly scanned; it can be reconsidered on restart.
+     */
+    int recoverColdOrphans(java.util.function.Predicate<UUID> eligible) {
+        requireNonNull(eligible);
+        var cursor = coldTransportResidents.iterator();
+        if (!cursor.hasNext()) return 0;
+        var resident = cursor.next();
+        var inventory = rows.get(resident);
+        if (inventory == null) {
+            cursor.remove();
+            return 0;
+        }
+        int released = 0;
+        // A 36-bit working mask avoids per-order allocation and duplicate observations.
+        long remaining = inventory.coldTransportMask;
+        while (remaining != 0) {
+            int index = Long.numberOfTrailingZeros(remaining);
+            remaining &= ~(1L << index);
+            var order = inventory.claims[index];
+            if (order == null || workClaim(resident).equals(order)) continue;
+            boolean allColdEmpty = true;
+            for (int i = 0; i < SLOTS; i++) {
+                if (!order.equals(inventory.claims[i])) continue;
+                remaining &= ~(1L << i);
+                if ((inventory.coldTransportMask & (1L << i)) == 0
+                        || !inventory.slots.getItem(i).isEmpty()) allColdEmpty = false;
+            }
+            if (allColdEmpty && exclusiveTransportClaim(resident, order) && eligible.test(order)) {
+                released += release(resident, order);
+            }
+        }
+        inventory.coldTransportMask = 0;
+        cursor.remove();
+        return released;
     }
 
     /** Evidence must cover every reserved cell; extra claims are a divergent custody state. */

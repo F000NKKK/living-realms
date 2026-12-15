@@ -85,6 +85,26 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void orphanEligibilityRequiresCompleteColdScanAndNeverOverridesAssignedCustody() {
+        var source = new CitizenTransportOrders();
+        var a = order(1, 0, 1, NORMAL);
+        var b = order(2, 2, 3, NORMAL);
+        assertTrue(source.submit(a));
+        assertTrue(source.submit(b));
+        source.assign(b.id(), id(90), 3, 3, 3).orElseThrow();
+        var rows = source.snapshot();
+        assertFalse(source.coldOrphanEligible(id(999)));
+        var plain = CitizenTransportOrders.restore(source.limits(), rows).orElseThrow();
+        assertFalse(plain.coldOrphanEligible(a.id()));
+        var cold = CitizenTransportOrders.restoreReconciled(source.limits(), rows).orElseThrow();
+        assertTrue(cold.coldOrphanEligible(a.id()));
+        assertTrue(cold.coldOrphanEligible(id(999)));
+        assertFalse(cold.coldOrphanEligible(b.id()));
+        cold.assign(a.id(), id(91), 3, 3, 3).orElseThrow();
+        assertFalse(cold.coldOrphanEligible(a.id()));
+    }
+
+    @Test
     void onlyReconciledUnstartedRowsCanRequeueAndKeepColdEvidenceAcrossCheckpoint() {
         var source = new CitizenTransportOrders();
         var a = order(1, 0, 1, NORMAL);

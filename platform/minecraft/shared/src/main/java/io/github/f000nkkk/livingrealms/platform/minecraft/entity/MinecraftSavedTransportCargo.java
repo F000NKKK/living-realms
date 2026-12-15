@@ -156,6 +156,14 @@ public final class MinecraftSavedTransportCargo {
         return inventory != null && !inventory.hasClaim(order);
     }
 
+    /** Sweep a single cold inventory row after complete journal reconciliation.
+     * No disk access beyond opening the authoritative native SavedData; no items move. */
+    public static int recoverColdOrphans(net.minecraft.server.MinecraftServer server, CitizenTransportOrders orders) {
+        if (!server.isSameThread()) return 0;
+        var inventory = CitizenPocketInventory.open(server);
+        return inventory == null ? 0 : inventory.recoverColdOrphans(orders::coldOrphanEligible);
+    }
+
     /**
      * Cold no-publication rollback, including an unloaded resident. Never clear
      * a nonempty or foreign claim. The exact quarantined capability must come

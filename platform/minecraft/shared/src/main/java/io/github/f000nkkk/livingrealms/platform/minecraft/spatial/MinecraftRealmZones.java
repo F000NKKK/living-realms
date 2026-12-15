@@ -1108,6 +1108,8 @@ public final class MinecraftRealmZones {
             if (uiTick % 20 == 1) transportRecovery.begin(transportSealing,
                     order -> transportScope(server, order), this::transportFailure);
             if (uiTick % 20 == 3) recoverUnstartedTransport(server);
+            if (uiTick % 4 == 1 && io.github.f000nkkk.livingrealms.platform.minecraft.entity.MinecraftSavedTransportCargo
+                    .recoverColdOrphans(server, transportOrders) > 0) requestSave();
             if (uiTick % 8 != 2 || lastCitizenPathTick == uiTick || settlements.isDirty() || citizens.isDirty()) return;
             if (transportRecovery.resume(citizens, transportRoutes, transportTransfers, transportSealing,
                     citizenMotionReservations, citizenArrivalFacing, order -> transportScope(server, order),

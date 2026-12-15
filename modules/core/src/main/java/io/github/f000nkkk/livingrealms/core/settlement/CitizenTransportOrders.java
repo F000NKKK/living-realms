@@ -81,6 +81,7 @@ public final class CitizenTransportOrders {
     private final LinkedHashSet<UUID> reviewOrders = new LinkedHashSet<>();
     // Cold TO_SOURCE rows without any admission/intent/receipt, still holding all claims.
     private final LinkedHashSet<UUID> coldUnstarted = new LinkedHashSet<>();
+    private boolean coldJournalReconciled;
     private final LinkedHashMap<UUID, Integer> carryingProbes = new LinkedHashMap<>();
     private final EnumMap<Priority, LinkedHashSet<UUID>> queuedOrders = new EnumMap<>(Priority.class);
     // Weighted round robin: urgent gets more turns, but normal and low never starve.
@@ -219,6 +220,7 @@ public final class CitizenTransportOrders {
             List<SavedOrder> saved, boolean reconciled) {
         requireNonNull(saved);
         var domain = new CitizenTransportOrders(limits);
+        domain.coldJournalReconciled = reconciled;
         if (saved.size() > limits.world()) return Optional.empty();
         for (var row : saved) {
             var order = row.order();
@@ -338,6 +340,17 @@ public final class CitizenTransportOrders {
         long cursor = dispatchProbes.getOrDefault(id, 0L) % combinations;
         dispatchProbes.put(id, (cursor + 1) % combinations);
         return Optional.of(new DispatchProbe(ticket, (int) (cursor % residents), (int) (cursor / residents)));
+    }
+
+    /** Only the completed cold journal scan can establish absence of reconstructed
+     * custody. Any currently assigned ticket, including confirmed release, blocks
+     * this path. Native code must additionally establish original cold empty cells
+     * and exclusive ownership, without invoking any callback under this lock. */
+    public synchronized boolean coldOrphanEligible(UUID order) {
+        requireNonNull(order);
+        if (!coldJournalReconciled) return false;
+        var current = entries.get(order);
+        return current == null || held(current, Phase.QUEUED);
     }
 
     /** One fair cold no-publication candidate, without a world scan. */
