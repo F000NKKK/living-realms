@@ -134,10 +134,15 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
         return (point.z() - area.min().z()) * width + point.x() - area.min().x();
     }
 
+    /** A complete flat snapshot can rule out a route before a worker is allocated. */
+    boolean hasWalkableEndpoints() {
+        return open[index(start)] != 0 && open[index(refuge)] != 0;
+    }
+
     /** Worker only. No server, entity, callback, or mutable world handle crosses the thread boundary. */
     public List<BlockPoint> solve() {
         int origin = index(start), target = index(refuge);
-        if (captured != open.length || expired() || open[origin] == 0 || open[target] == 0) return List.of();
+        if (captured != open.length || expired() || !hasWalkableEndpoints()) return List.of();
         var held = budget.reserve((long) open.length * (Integer.BYTES + Byte.BYTES) + 2048).ok().toOptional();
         if (held.isEmpty()) return List.of();
         try (var scratch = held.orElseThrow()) {

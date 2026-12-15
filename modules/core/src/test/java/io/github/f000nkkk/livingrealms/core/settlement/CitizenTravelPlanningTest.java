@@ -178,14 +178,42 @@ final class CitizenTravelPlanningTest {
     }
 
     @Test
+    void blockedWalkGoalFallsBackWithoutOccupyingAnotherResidentsWorkerSlot() {
+        var launches = new java.util.concurrent.atomic.AtomicInteger();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-3, 64), point(3, 64));
+        var next = CitizenRouteTask.start(point(3, 64), point(-3, 64));
+        try (var planning = new CitizenTravelPlanning(operation -> {
+            launches.incrementAndGet();
+            Thread.startVirtualThread(operation);
+        }, () -> 0L)) {
+            for (var blocked : java.util.List.of(task.expected(), task.goal())) {
+                var unavailable = planning.pulse(FIRST, task, TERRITORY, memory, p -> !p.equals(blocked));
+                assertFalse(unavailable.waiting(), "a blocked endpoint needs a live fallback");
+                assertTrue(unavailable.witness().isEmpty());
+                assertEquals(0, launches.get());
+                assertEquals(0, memory.reservedBytes());
+            }
+            assertEquals(next.goal(), await(planning, SECOND, next, memory, p -> true)
+                    .witness().getLast());
+            // Same order and destination can be tried again once available.
+            assertEquals(task.goal(), await(planning, FIRST, task, memory, p -> true)
+                    .witness().getLast());
+            assertEquals(2, launches.get());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void sameResidentUsesOnlyItsCurrentRouteAndOutsideRoutesFallBack() {
         var memory = new MemoryBudget(64 * 1024);
         try (var planning = new CitizenTravelPlanning()) {
             var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
             var changed = CitizenRouteTask.start(task.expected(), point(3, 64));
-            assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> false).waiting());
+            Predicate<BlockPoint> separated = p -> p.equals(task.expected()) || p.equals(task.goal());
+            assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, separated).waiting());
             assertTrue(planning.pulse(FIRST, changed, TERRITORY, memory, p -> false).waiting());
-            var none = await(planning, FIRST, task, memory, p -> false);
+            var none = await(planning, FIRST, task, memory, separated);
             assertTrue(none.witness().isEmpty());
             assertFalse(planning.pulse(FIRST, CitizenRouteTask.start(point(0, 64), point(0, 65)),
                     TERRITORY, memory, p -> false).waiting());
