@@ -43,6 +43,36 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void failedDerivedCaptureReleasesTheRealReservationAndNeverPublishesPartialData() {
+        var parent = new MemoryBudget(512);
+        var child = parent.child(256);
+        var first = child.reserve(128).ok().toOptional().orElseThrow();
+        var failure = new IllegalStateException("interrupted derived capture");
+        assertSame(failure, assertThrows(IllegalStateException.class, () ->
+                WorldSpatialCitizenSession.captureReserved(first, () -> { throw failure; })));
+        assertTrue(first.isClosed());
+        assertEquals(0, parent.reservedBytes());
+        assertEquals(0, child.reservedBytes());
+        var second = child.reserve(128).ok().toOptional().orElseThrow();
+        var fatal = new AssertionError("failed detached view");
+        assertSame(fatal, assertThrows(AssertionError.class, () ->
+                WorldSpatialCitizenSession.captureReserved(second, () -> { throw fatal; })));
+        assertTrue(second.isClosed());
+        assertEquals(0, parent.snapshot().activeReservations());
+        var absent = child.reserve(128).ok().toOptional().orElseThrow();
+        assertThrows(NullPointerException.class, () ->
+                WorldSpatialCitizenSession.captureReserved(absent, () -> null));
+        assertEquals(0, child.reservedBytes());
+        try (var admitted = child.reserve(128).ok().toOptional().orElseThrow()) {
+            assertEquals(List.of(HOME), WorldSpatialCitizenSession.captureReserved(admitted, () -> List.of(HOME)));
+            assertFalse(admitted.isClosed());
+            assertEquals(128, parent.reservedBytes());
+        }
+        assertEquals(0, parent.reservedBytes());
+        assertEquals(0, child.snapshot().activeReservations());
+    }
+
+    @Test
     void missingWorldInitializesAndPendingMigrationSurvivesCheckpoint() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
@@ -808,6 +838,52 @@ final class WorldSpatialCitizenSessionTest {
                     assertEquals(some(skilled), session.skills(mentor));
                     assertFalse(session.isDirty());
                 }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void lessonAddsMissingEducationWithoutLosingExistingSkillOrDerivedMemoryAccounting() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("lesson-existing-skill-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mentor = new UUID(3, 41);
+                var learner = new UUID(3, 42);
+                var trade = CitizenSkills.Trade.BUILDER;
+                var sex = CitizenLifeProfile.Sex.FEMALE;
+                var original = CitizenSkills.EMPTY.gain(trade, 20);
+                var teacher = new CitizenPosition.State(new CitizenPopulation.Identity(mentor, HOME), none(),
+                        none(), some(new CitizenLifeProfile(sex, -25L * 365)), none(), 0,
+                        some(CitizenSkills.EMPTY.gain(trade, 3000)));
+                var student = new CitizenPosition.State(new CitizenPopulation.Identity(learner, HOME), none(),
+                        none(), some(new CitizenLifeProfile(sex, -CitizenLifeProfile.ADOLESCENT_AGE_DAYS)),
+                        none(), 0, some(original));
+                CitizenSpatialArchive.save(file, new CitizenSpatialArchive.Snapshot(16,
+                        List.of(new CitizenSpatialArchive.Partition(none(), List.of(teacher, student)))));
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(some(original), session.skills(learner));
+                    assertEquals(0, session.education(learner).unwrapOr(CitizenEducation.EMPTY).taughtExperience(trade));
+                    assertEquals(2, session.projectionBatch(0, 2).candidates().size());
+                    session.agePopulationBySettlement();
+                    assertTrue(session.projectionOrderReservedBytes() > 0);
+                    assertTrue(session.demographicSnapshotReservedBytes() > 0);
+                    var updated = session.teachSkill(HOME, mentor, learner, trade).ok().toOptional().orElseThrow();
+                    assertEquals(30, updated.experience(trade));
+                    assertEquals(10, session.education(learner).toOptional().orElseThrow().taughtExperience(trade));
+                    assertEquals(0, session.projectionOrderReservedBytes());
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(some(original.gain(trade, 10)), session.skills(learner));
+                    assertEquals(10, session.education(learner).toOptional().orElseThrow().taughtExperience(trade));
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
             }
             assertEquals(0, budget.reservedBytes());
         }
@@ -2275,7 +2351,14 @@ final class WorldSpatialCitizenSessionTest {
                     assertSame(refusal, assertThrows(IllegalStateException.class, () -> session.advanceDemography(
                             42, Math.max(completed.dueDay(), remaining.dueDay()), 2, settlement -> {
                                 assertEquals(HOME, settlement);
-                                if (++observations[0] == 2) throw refusal;
+                                if (++observations[0] == 2) {
+                                    // Between deliveries, the old projection count and
+                                    // demographic rows are stale even before finally runs.
+                                    assertTrue(session.transportCandidate(0, oldCount).isEmpty());
+                                    assertEquals(1, session.agePopulationBySettlement().get(HOME).infants());
+                                    assertEquals(5, session.projectionBatch(0, 8).candidates().size());
+                                    throw refusal;
+                                }
                                 // A read-only observer can rebuild derived facts after the
                                 // pass invalidates them, before the first child is committed.
                                 assertEquals(0, session.agePopulationBySettlement().get(HOME).infants());
@@ -2332,7 +2415,12 @@ final class WorldSpatialCitizenSessionTest {
                         assertSame(interrupted, assertThrows(IllegalStateException.class, () ->
                                 session.advanceDemography(42, remaining.dueDay(), 2, id -> {
                                     assertEquals(HOME, id);
-                                    if (++reads[0] == 2) throw interrupted;
+                                    if (++reads[0] == 2) {
+                                        // The first event has already been cancelled, but
+                                        // resident membership has not changed.
+                                        assertTrue(session.householdAllows(otherMother, father));
+                                        throw interrupted;
+                                    }
                                     assertFalse(session.householdAllows(otherMother, father));
                                     assertTrue(session.demographicSnapshotReservedBytes() > 0);
                                     return true;

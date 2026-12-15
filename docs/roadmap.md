@@ -75,4 +75,4 @@ The first physical crew uses original Living Realms citizen models, skins and an
 
 ### Checkpoint and derived-state recovery
 
-Derived citizen indexes remain disposable: birth processing retires population-dependent views after committed membership changes even when a later resource observation throws, and cancellations invalidate household facts without discarding unchanged age profiles. A world checkpoint requires exclusive worker admission; it cannot report a refused submission as a successful save.
+Derived citizen indexes remain disposable: birth processing retires population-dependent views after committed membership changes even when a later resource observation throws, and cancellations invalidate household facts without discarding unchanged age profiles. A world checkpoint requires exclusive worker admission; it cannot report a refused submission as a successful save. Occupancy, demographic and projection views share one reservation rollback rule: a failed capture releases its admitted LRMS token, while a complete view retains its token until invalidation. Regression scenarios inspect live state even between individual birth deliveries.

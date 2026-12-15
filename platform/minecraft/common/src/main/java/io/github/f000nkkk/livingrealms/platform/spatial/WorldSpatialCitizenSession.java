@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import io.github.f000nkkk.livingrealms.core.ecs.ComponentTypeRegistry;
 import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
@@ -484,23 +485,32 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         var reserved = budget.reserve(128L + OCCUPANCY_BYTES_PER_RESIDENT * residentLimit);
         if (reserved.isErr()) return false;
         var reservation = reserved.ok().toOptional().orElseThrow();
-        boolean retained = false;
+        occupiedCells = captureReserved(reservation, this::captureOccupancy);
+        occupancyReservation = reservation;
+        return true;
+    }
+
+    private HashMap<OccupiedCell, Set<UUID>> captureOccupancy() {
+        var cells = new HashMap<OccupiedCell, Set<UUID>>();
+        for (var row : residentLocations()) {
+            row.position().map(point -> {
+                var identity = row.identity();
+                cells.computeIfAbsent(new OccupiedCell(identity.settlement(), point), ignored -> new HashSet<>())
+                        .add(identity.citizen());
+                return point;
+            });
+        }
+        return cells;
+    }
+
+    /** Transfer an already admitted LRMS reservation only after the complete
+     * derived view is captured. All three caches use the same rollback rule. */
+    static <T> T captureReserved(MemoryReservation reservation, Supplier<T> capture) {
         try {
-            var cells = new HashMap<OccupiedCell, Set<UUID>>();
-            for (var row : residentLocations()) {
-                row.position().map(point -> {
-                    var identity = row.identity();
-                    cells.computeIfAbsent(new OccupiedCell(identity.settlement(), point), ignored -> new HashSet<>())
-                            .add(identity.citizen());
-                    return point;
-                });
-            }
-            occupiedCells = cells;
-            occupancyReservation = reservation;
-            retained = true;
-            return true;
-        } finally {
-            if (!retained) reservation.close();
+            return requireNonNull(capture.get());
+        } catch (RuntimeException | Error failure) {
+            reservation.close();
+            throw failure;
         }
     }
 
@@ -898,15 +908,10 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         var reserved = budget.reserve(demographicSnapshotBytes(count));
         if (reserved.isErr()) return captureDemography(count);
         var reservation = reserved.ok().toOptional().orElseThrow();
-        try {
-            var rows = captureDemography(count);
-            demographicReservation = reservation;
-            demographicRows = rows;
-            return rows;
-        } catch (RuntimeException | Error failure) {
-            reservation.close();
-            throw failure;
-        }
+        var rows = captureReserved(reservation, () -> captureDemography(count));
+        demographicReservation = reservation;
+        demographicRows = rows;
+        return rows;
     }
 
     public long demographicSnapshotReservedBytes() {
@@ -1026,15 +1031,10 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         var reserved = budget.reserve(projectionOrderBytes(count));
         if (reserved.isErr()) return captureProjectionOrder(count);
         var reservation = reserved.ok().toOptional().orElseThrow();
-        try {
-            var order = captureProjectionOrder(count);
-            projectionReservation = reservation;
-            projectionOrder = order;
-            return order;
-        } catch (RuntimeException | Error failure) {
-            reservation.close();
-            throw failure;
-        }
+        var order = captureReserved(reservation, () -> captureProjectionOrder(count));
+        projectionReservation = reservation;
+        projectionOrder = order;
+        return order;
     }
 
     public long projectionOrderReservedBytes() {
