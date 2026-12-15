@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.citizen.CitizenProfileDialog;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenRestPose;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenBedPose;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -76,6 +77,8 @@ public final class CitizenEntity extends PathfinderMob {
             CitizenEntity.class, EntityDataSerializers.ITEM_STACK);
     private static final EntityDataAccessor<Long> REST_VISUAL = SynchedEntityData.defineId(CitizenEntity.class,
             EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Integer> BED_VISUAL = SynchedEntityData.defineId(CitizenEntity.class,
+            EntityDataSerializers.INT);
     private static final int PICKUP_INTERVAL_TICKS = 3;
     private static final int PICKUP_LIMIT = 16;
     private static final EntityTypeTest<net.minecraft.world.entity.Entity, ItemEntity> LOOSE_ITEM =
@@ -472,7 +475,8 @@ public final class CitizenEntity extends PathfinderMob {
         super.aiStep();
         // Clear an active transient rest cue on the native day boundary, even
         // when the founder has left the settlement. No world scan or new task.
-        if (entityData.get(REST_VISUAL) != 0L && level() instanceof ServerLevel daylight
+        if ((entityData.get(REST_VISUAL) != 0L || entityData.get(BED_VISUAL) != 0)
+                && level() instanceof ServerLevel daylight
                 && !MinecraftCitizenDaylight.night(daylight)) stopRestVisual();
         if (level() instanceof ServerLevel && (workProp() == WorkProp.EATING || workProp() == WorkProp.FEEDING)
                 && tickCount - mealCueStart >= MEAL_CUE_TICKS) showWorkProp(WorkProp.NONE);
@@ -538,6 +542,7 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(WORK_PROP, WorkProp.NONE.ordinal());
         builder.define(WORK_ITEM, ItemStack.EMPTY);
         builder.define(REST_VISUAL, 0L);
+        builder.define(BED_VISUAL, 0);
     }
 
     public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, BARE_HAND, CRAFTING_TABLE, OAK_PLANKS, WOODEN_PICKAXE, STONE_PICKAXE, STOCK_ITEM, EATING, MEAL_CARRY, FEEDING }
@@ -650,8 +655,36 @@ public final class CitizenEntity extends PathfinderMob {
         entityData.set(REST_VISUAL, CitizenRestPose.cue(level().getGameTime()));
     }
 
+    /**
+     * Render-only sleep at the exact reserved bed. The owner has just checked the
+     * bed and stable bedside stance; do not move, change hitbox or write bed state.
+     */
+    public void beginBedRestVisual(io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations.Lease lease) {
+        if (!(level() instanceof ServerLevel daylight) || !MinecraftCitizenDaylight.night(daylight)
+                || !isAlive() || projectionSettlement == null || workProp() != WorkProp.NONE
+                || !getUUID().equals(lease.resident())
+                || !lease.bed().dimension().toString().equals(daylight.dimension().identifier().toString())
+                || CitizenAttention.hitActive(entityData.get(ATTENTION), level().getGameTime())) return;
+        var stance = lease.stance();
+        if (Math.abs(getX() - (stance.x() + .5)) > .0625 || Math.abs(getY() - stance.y()) > .0625
+                || Math.abs(getZ() - (stance.z() + .5)) > .0625) return;
+        var bed = lease.bed();
+        int cue = CitizenBedPose.encode(bed.head(), bed.foot(), stance);
+        if (cue == 0) return;
+        stopGreetingVisual();
+        entityData.set(REST_VISUAL, 0L);
+        entityData.set(BED_VISUAL, cue);
+    }
+
+    public CitizenBedPose visualBedRest() {
+        return CitizenBedPose.decode(entityData.get(BED_VISUAL)).orElse(null);
+    }
+
     public void stopRestVisual() {
-        if (level() instanceof ServerLevel) entityData.set(REST_VISUAL, 0L);
+        if (level() instanceof ServerLevel) {
+            entityData.set(REST_VISUAL, 0L);
+            entityData.set(BED_VISUAL, 0);
+        }
     }
 
     public void stopGreetingVisual() {

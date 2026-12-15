@@ -20,6 +20,8 @@ import io.github.f000nkkk.livingrealms.platform.render.CitizenClothedBuild;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenHairSilhouette;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenBlink;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenRestPose;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenBedPose;
+import com.mojang.math.Axis;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenEyeLight;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenElbowMotion;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenGait;
@@ -136,6 +138,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private float rightElbow;
         private Vec3 recoilOffset = Vec3.ZERO;
         private CitizenRestPose rest = CitizenRestPose.AWAKE;
+        private CitizenBedPose bedRest;
         private float greetingArm;
         private float mealArm;
         private float feedingArm;
@@ -252,6 +255,22 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             if (weight >= .75F) state.blink = CitizenBlink.CLOSED;
             else if (weight >= .25F) state.blink = CitizenBlink.HALF;
         }
+        // Reset on every reused render state. No walking, attention or work pose
+        // may coexist with a bed projection.
+        state.bedRest = state.deathTime == 0 && state.hasPose(Pose.STANDING) && !state.isPassenger
+                && !state.isInWater && !state.isUsingItem && !entity.isSwinging()
+                && workProp == CitizenEntity.WorkProp.NONE && state.walkAnimationSpeed < .08F
+                && attention == null ? entity.visualBedRest() : null;
+        if (state.bedRest != null) {
+            state.walkAnimationSpeed = 0F;
+            state.yRot = 0F;
+            state.xRot = 0F;
+            state.leftKnee = state.rightKnee = state.leftElbow = state.rightElbow = 0F;
+            state.blink = CitizenBlink.CLOSED;
+            state.eyes = CitizenIdleGaze.Eyes.CENTER;
+            state.hairMotion = LongHairMotion.Pose.REST;
+            state.recoilOffset = Vec3.ZERO;
+        }
         state.mealArm = 0F;
         if (workProp == CitizenEntity.WorkProp.EATING && !prop.isEmpty()
                 && state.deathTime == 0 && state.hasPose(Pose.STANDING)
@@ -304,7 +323,25 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
 
     @Override
     public Vec3 getRenderOffset(State state) {
-        return super.getRenderOffset(state).add(state.recoilOffset);
+        var offset = super.getRenderOffset(state).add(state.recoilOffset);
+        if (state.bedRest == null) return offset;
+        var bed = state.bedRest;
+        return offset.add(bed.centerX(), bed.surfaceY(), bed.centerZ());
+    }
+
+    @Override
+    protected void setupRotations(State state, PoseStack pose, float bodyRot, float entityScale) {
+        if (state.bedRest == null) {
+            super.setupRotations(state, pose, bodyRot, entityScale);
+            return;
+        }
+        // Model origin is at the feet. Center the body on the two-block bed;
+        // rotate the complete model and all clothing layers face-up.
+        var bed = state.bedRest;
+        pose.translate(-bed.directionX() * .9F * entityScale, .13F * entityScale,
+                -bed.directionZ() * .9F * entityScale);
+        pose.mulPose(Axis.YP.rotationDegrees(bed.yaw()));
+        pose.mulPose(Axis.XP.rotationDegrees(90F));
     }
 
     private static void applyStepPose(CitizenEntity entity, State state, float partialTicks, int identityHash) {
@@ -560,6 +597,13 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 var arm = state.mainArm == HumanoidArm.RIGHT ? rightArm : leftArm;
                 arm.xRot -= .45F * state.greetingArm;
                 arm.zRot += (state.mainArm == HumanoidArm.RIGHT ? .12F : -.12F) * state.greetingArm;
+            }
+            if (state.bedRest != null) {
+                head.xRot = head.yRot = head.zRot = 0F;
+                body.xRot = body.yRot = body.zRot = 0F;
+                rightArm.xRot = leftArm.xRot = rightLeg.xRot = leftLeg.xRot = 0F;
+                rightArm.yRot = leftArm.yRot = rightLeg.yRot = leftLeg.yRot = 0F;
+                rightArm.zRot = leftArm.zRot = rightLeg.zRot = leftLeg.zRot = 0F;
             }
             if (state.rest.weight() > 0 && state.rehearsal == null) {
                 rightArm.zRot += state.rest.armBreath();

@@ -4503,7 +4503,7 @@ public final class MinecraftRealmZones {
                             || path.standing(point) != CitizenPathSearch.Edge.PASSABLE) continue;
                     if (point.equals(start)) {
                         if (bedReservations.reserve(citizen, bed, point)) {
-                            projection.beginRestVisual();
+                            bedReservations.get(citizen).ifPresent(projection::beginBedRestVisual);
                             return true;
                         }
                     } else if (goals.putIfAbsent(point, home) == null) {
@@ -4560,6 +4560,9 @@ public final class MinecraftRealmZones {
         if (!valid) {
             bedReservations.release(id);
             if (entity instanceof CitizenEntity resident) resident.stopRestVisual();
+        } else if (route == null && entity instanceof CitizenEntity resident) {
+            // Stable arrival: renew only the visual cue, not the logical position.
+            resident.beginBedRestVisual(candidate);
         }
     }
 

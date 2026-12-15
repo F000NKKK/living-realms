@@ -48,7 +48,10 @@ the first playable-alpha gate.
   session tick. Verify ordinary sunrise, sleep skip, save/reload and paused
   daylight in game; fixed-time/no-skylight dimensions do not schedule night visits.
   Individual beds and adjacent standing positions are reserved for nighttime visits.
-  The existing standing rest animation is not yet a full bed-sleep implementation.
+  A transient synchronized lying pose renders on the reserved bed; physical
+  collision and authoritative position remain at the bedside stance. Verify
+  orientation, height, wake transitions, clipping, name tags and hitbox in game.
+  Native sleeping occupancy and actual bed-space collision remain open.
 - Confirm installed JAR, runtime behavior and reproducible evidence before
   publishing. Resolve licensing before redistribution.
 
