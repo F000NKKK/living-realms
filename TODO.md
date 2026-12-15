@@ -28,6 +28,7 @@ For each development increment, update this file in the same commit, split the a
 - [x] Preserve the original detached-worker failure if two route workers report the same exception object during shutdown; drain their snapshots without self-suppression. Core regression; no change to live route selection.
 - [x] Skip worker admission when a complete flat route snapshot shows a blocked origin or goal. Release that reservation, keep the same task available for retry, and leave the live route fallback in place.
 - [x] Sample the origin and destination first inside the existing terrain-capture budget. A blocked endpoint ends the snapshot before scanning other cells; a retry still takes fresh terrain observations.
+- [x] Recheck the deadline immediately after each terrain-capture slice, including a completed slice. Release expired captures on the same owner pulse without submitting a worker; preserve live fallback and fresh retry. Deterministic first/last-cell regression added; CI verification pending.
 - [ ] Verify on all loaders and with the scaffolded native build scenario. Detached flat proofs do not cover vertical scaffold edges; the live planner still handles these and unsuccessful flat proofs.
 
 ## Current increment: four-level simulation limits and resident inventory

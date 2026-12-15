@@ -141,12 +141,13 @@ public final class CitizenTravelPlanning implements AutoCloseable {
                 snapshot.close();
                 return FALLBACK;
             }
-            if (snapshot.capture(standing)) {
-                if (!snapshot.hasWalkableEndpoints()) {
-                    active.remove(resident);
-                    snapshot.close();
-                    return FALLBACK;
-                }
+            boolean captured = snapshot.capture(standing);
+            if (snapshot.expired() || (captured && !snapshot.hasWalkableEndpoints())) {
+                active.remove(resident);
+                snapshot.close();
+                return FALLBACK;
+            }
+            if (captured) {
                 search.flight.submit(() -> {
                     try (snapshot) {
                         return snapshot.solve();

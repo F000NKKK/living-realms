@@ -254,6 +254,38 @@ final class CitizenTravelPlanningTest {
     }
 
     @Test
+    void expiryDuringCaptureReleasesTheSlotBeforeSubmittingOrWaiting() {
+        var clock = new AtomicLong();
+        var launches = new java.util.concurrent.atomic.AtomicInteger();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = new CitizenRouteTask(point(-2, 64), point(2, 64), 6);
+        try (var planning = new CitizenTravelPlanning(operation -> {
+            launches.incrementAndGet();
+            Thread.startVirtualThread(operation);
+        }, clock::get)) {
+            // Expire at the first endpoint or the final sampled cell of the seven-cell strip.
+            for (var expiryAt : java.util.List.of(task.expected(), point(3, 64))) {
+                var inspected = new java.util.ArrayList<BlockPoint>();
+                var result = planning.pulse(FIRST, task, TERRITORY, memory, p -> {
+                    inspected.add(p);
+                    if (p.equals(expiryAt)) clock.addAndGet(TimeUnit.SECONDS.toNanos(5));
+                    return true;
+                });
+                assertFalse(result.waiting());
+                assertTrue(result.witness().isEmpty());
+                assertEquals(expiryAt, inspected.getLast());
+                assertEquals(expiryAt.equals(task.expected()) ? 1 : 7, inspected.size());
+                assertEquals(0, launches.get());
+                assertEquals(0, memory.reservedBytes());
+            }
+            assertEquals(task.goal(), await(planning, FIRST, task, memory, p -> true).witness().getLast());
+            assertEquals(task.goal(), await(planning, SECOND, task, memory, p -> true).witness().getLast());
+            assertEquals(2, launches.get());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void aRejectedWorkerDoesNotRetainTheSnapshot() {
         var memory = new MemoryBudget(64 * 1024);
         var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
