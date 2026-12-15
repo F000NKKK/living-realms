@@ -1408,26 +1408,36 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         }
         var observed = new HashMap<UUID, CitizenWorldContracts.ResourceObservation>();
         advanceClock(targetDay, eventBudget);
-        var deliveryResidents = populationBySettlement();
-        var deliveryReservations = pendingBySettlement();
+        // No census or queue aggregation until a candidate actually needs supply.
+        // The first delivery read precedes any outcome; subsequent delivery demand
+        // is maintained by the core. Conception refreshes only changed counts.
+        class Demand {
+            private Map<UUID, Integer> residents;
+            private HashMap<UUID, Integer> reservations;
+
+            CitizenResourcePolicy.Supply supply(UUID settlement) {
+                if (residents == null) residents = populationBySettlement();
+                if (reservations == null) reservations = pendingBySettlement();
+                var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
+                return new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
+                        observation.beds(), residents.getOrDefault(settlement, 0),
+                        reservations.getOrDefault(settlement, 0));
+            }
+
+            void reserved(UUID settlement) {
+                reservations.merge(settlement, 1, Integer::sum);
+            }
+        }
+        var demand = new Demand();
         var deliveries = runBirthPass(eventBudget, () -> active.demography().processBirthsWithSupply(
-                active.pool(), settlements.registry(), seed, eventBudget, settlement -> {
-                    var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
-                    return new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
-                            observation.beds(), deliveryResidents.getOrDefault(settlement, 0),
-                            deliveryReservations.getOrDefault(settlement, 0));
-                }));
+                active.pool(), settlements.registry(), seed, eventBudget, demand::supply));
         if (pairBudget == 0) return new DemographyReport(deliveries, new PairingReport(0, 0));
-        // Reuse phase snapshots when delivery left them unchanged.
-        var residents = deliveries.completed() == 0 ? deliveryResidents : populationBySettlement();
-        var reservations = deliveries.completed() == 0 && deliveries.cancelled() == 0
-                ? deliveryReservations : pendingBySettlement();
-        var pairs = planFamilies(seed, pairBudget, householdEligible, settlement -> {
-            var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
-            var demand = new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
-                    observation.beds(), residents.getOrDefault(settlement, 0), reservations.getOrDefault(settlement, 0));
-            return CitizenResourcePolicy.conception(demand) == CitizenResourcePolicy.Decision.AVAILABLE;
-        }, settlement -> reservations.merge(settlement, 1, Integer::sum));
+        if (deliveries.completed() != 0) demand.residents = null;
+        if (deliveries.completed() != 0 || deliveries.cancelled() != 0) demand.reservations = null;
+        var pairs = planFamilies(seed, pairBudget, householdEligible,
+                settlement -> CitizenResourcePolicy.conception(demand.supply(settlement))
+                        == CitizenResourcePolicy.Decision.AVAILABLE,
+                demand::reserved);
         return new DemographyReport(deliveries, pairs);
     }
 

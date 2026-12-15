@@ -1353,6 +1353,113 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void disabledDemographyPreservesCachesAndDueReservationsAcrossReload() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("disabled-demography-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                CitizenBirthEvent event;
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    event = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                    session.agePopulationBySettlement();
+                    session.projectionBatch(0, 4);
+                    assertTrue(session.checkpoint());
+                    long retained = budget.reservedBytes();
+                    long demographicBytes = session.demographicSnapshotReservedBytes();
+                    long projectionBytes = session.projectionOrderReservedBytes();
+                    var expected = new WorldSpatialCitizenSession.DemographyReport(
+                            new CitizenBirthQueue.Report(0, 0, 0, 1),
+                            new WorldSpatialCitizenSession.PairingReport(0, 0));
+                    assertEquals(expected, session.simulateDay(42, 0, 0, 0,
+                            id -> fail("No resource observation"), (a, b) -> fail("No pairing")));
+                    assertFalse(session.isDirty());
+                    assertEquals(expected, session.simulateDay(42, event.dueDay(), 0, 0,
+                            id -> fail("No resource observation"), (a, b) -> fail("No pairing")));
+                    assertEquals(event.dueDay(), session.day());
+                    assertEquals(demographicBytes, session.demographicSnapshotReservedBytes());
+                    assertEquals(projectionBytes, session.projectionOrderReservedBytes());
+                    assertEquals(retained, budget.reservedBytes());
+                    assertEquals(4, session.count());
+                    assertTrue(session.isDirty());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(event.dueDay(), session.day());
+                    assertEquals(1, session.pendingBirths());
+                    assertEquals(1, session.simulateDay(42, session.day(), 1, 0,
+                            id -> new CitizenWorldContracts.ResourceObservation(true, 1000, 5),
+                            (a, b) -> fail("No pairing")).births().completed());
+                    assertTrue(session.residentIds(HOME).contains(event.id()));
+                    assertEquals(0, session.pendingBirths());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void transientFamilyPlanningRespectsSupplyAndHouseholdsUnderMemoryPressure() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("transient-family-planning-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var otherMother = CitizenWorldContracts.initialIdentity(HOME, 1);
+                var otherFather = CitizenWorldContracts.initialIdentity(HOME, 3);
+                java.util.function.BiPredicate<UUID, UUID> eligible = (a, b) ->
+                        (a.equals(mother) && b.equals(father)) || (a.equals(otherMother) && b.equals(otherFather));
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertTrue(session.checkpoint());
+                    try (var pressure = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
+                        pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
+                        int[] reads = {0};
+                        assertEquals(1, session.simulateDay(42, 0, 0, 4, id -> {
+                            reads[0]++;
+                            return new CitizenWorldContracts.ResourceObservation(true, 1000, 5);
+                        }, eligible).pairs().scheduled());
+                        assertEquals(1, reads[0]);
+                        assertEquals(1, session.pendingBirths());
+                        assertEquals(0, session.demographicSnapshotReservedBytes());
+                        assertEquals(0, session.simulateDay(42, 0, 0, 4,
+                                id -> new CitizenWorldContracts.ResourceObservation(true, 1000, 5),
+                                eligible).pairs().scheduled());
+                        assertEquals(1, session.simulateDay(42, 0, 0, 4,
+                                id -> new CitizenWorldContracts.ResourceObservation(true, 1000, 6),
+                                eligible).pairs().scheduled());
+                        assertEquals(2, session.pendingBirths());
+                        assertEquals(0, session.demographicSnapshotReservedBytes());
+                        assertTrue(session.householdAllows(mother, father));
+                        assertTrue(session.householdAllows(otherMother, otherFather));
+                        assertFalse(session.householdAllows(mother, otherFather));
+                        assertEquals(0, session.demographicSnapshotReservedBytes());
+                    }
+                    assertTrue(session.householdAllows(mother, father));
+                    assertTrue(session.demographicSnapshotReservedBytes() > 0);
+                    assertEquals(2, session.pendingBirths());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(2, session.pendingBirths());
+                    assertTrue(session.householdAllows(otherMother, otherFather));
+                    assertFalse(session.householdAllows(mother, otherFather));
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void resourceDemandIncreasesOnlyForSuccessfulReservationsWithinOneCycle() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
