@@ -215,6 +215,12 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         registry.size();
     }
 
+    /** Resource observers can read live state, but cannot mutate an active birth pass. */
+    private void checkMutation() {
+        checkOpen();
+        active.requireIdle();
+    }
+
     public Option<EntityRef> referenceFor(UUID citizen) {
         checkOpen();
         return active.pool().referenceFor(citizen);
@@ -232,7 +238,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     }
 
     public Result<EntityRef, CitizenSpatialPool.Failure> admit(UUID citizen, UUID settlement) {
-        checkOpen();
+        checkMutation();
         if (active.demography().reserves(citizen)) return err(CitizenSpatialPool.Admission.DUPLICATE);
         if (availableAdmissionSlots() == 0) return err(capacityRefusal());
         // Reject known-invalid requests before discarding accounted derived views.
@@ -279,7 +285,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** Preflight the complete missing crew. Each newly admitted founder is atomic;
      * a later memory refusal may retain earlier complete founders for an idempotent retry. */
     public Result<Integer, CrewFailure> ensureInitialCrew(UUID settlement) {
-        checkOpen();
+        checkMutation();
         requireNonNull(settlement);
         if (settlements.registry().find(settlement).isNone()) return err(CrewAdmission.UNKNOWN_SETTLEMENT);
         int missing = 0;
@@ -406,7 +412,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** Trusted owner-thread award, after a completed work unit has been certified exactly once. */
     public Result<CitizenSkills, CitizenSkillStorage.Failure> awardWork(UUID settlement, UUID citizen,
             CitizenSkills.Trade trade, int amount) {
-        checkOpen();
+        checkMutation();
         requireNonNull(settlement);
         requireNonNull(citizen);
         requireNonNull(trade);
@@ -434,7 +440,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
      * across partitions; this does not dispatch, move or employ the learner. */
     public Result<CitizenSkills, CitizenSkillStorage.Failure> teachSkill(UUID settlement, UUID mentor,
             UUID learner, CitizenSkills.Trade trade) {
-        checkOpen();
+        checkMutation();
         requireNonNull(settlement);
         requireNonNull(mentor);
         requireNonNull(learner);
@@ -583,7 +589,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** Trusted placement after native terrain checks. A failed migration retains the committed rest. */
     public Result<Placement, CitizenPosition.Failure> placeRest(UUID citizen, NamespacedId dimension,
             CitizenPosition.Rest rest, int chunkCapacity) {
-        checkOpen();
+        checkMutation();
         if (chunkCapacity <= 0) throw new IllegalArgumentException("Invalid migration chunk capacity");
         var reference = active.pool().referenceFor(citizen);
         if (reference.isNone()) return err(CitizenPosition.Admission.NOT_CITIZEN);
@@ -604,7 +610,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
 
     /** Remove physical rest without destroying identity, genome or lineage. */
     public Result<Unplacement, CitizenPosition.Failure> unplace(UUID citizen, int chunkCapacity) {
-        checkOpen();
+        checkMutation();
         if (chunkCapacity <= 0) throw new IllegalArgumentException("Invalid migration chunk capacity");
         var reference = referenceFor(citizen);
         if (reference.isNone()) return err(CitizenPosition.Admission.NOT_CITIZEN);
@@ -625,7 +631,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** At most four waiting residents per survey; occupied cells include pending migrations. */
     public CitizenWorldContracts.PlacementReport placeUnassigned(UUID settlement, BlockPoint anchor,
             CitizenSpawnSearch.Reader reader, int chunkCapacity) {
-        checkOpen();
+        checkMutation();
         requireNonNull(settlement);
         requireNonNull(anchor);
         requireNonNull(reader);
@@ -667,7 +673,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
 
     /** Retry relocation without replaying the physical position change. */
     public Result<EntityRef, CitizenSpatialPool.Failure> synchronize(UUID citizen, int chunkCapacity) {
-        checkOpen();
+        checkMutation();
         var before = active.pool().referenceFor(citizen);
         return active.pool().synchronize(settlements.registry(), citizen, chunkCapacity).map(ref -> {
             if (!before.isSomeAnd(ref::equals)) markDirty();
@@ -687,7 +693,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
      * cannot permanently occupy a partition slot. Refusal leaves the actual rest unchanged.
      */
     public MaintenanceReport maintainSpatial(ProjectionBatch batch, int chunkCapacity, int reclaimBudget) {
-        checkOpen();
+        checkMutation();
         requireNonNull(batch);
         if (chunkCapacity <= 0 || reclaimBudget < 0) throw new IllegalArgumentException("Invalid maintenance budget");
         int reclaimed = active.pool().reclaimEmpty(reclaimBudget);
@@ -737,7 +743,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
 
     private Result<Placement, StepFailure> commitStep(UUID citizen, NamespacedId dimension,
             CitizenPosition.Rest expected, CitizenPosition.Rest destination, int chunkCapacity, RestChange change) {
-        checkOpen();
+        checkMutation();
         requireNonNull(dimension);
         requireNonNull(expected);
         requireNonNull(destination);
@@ -804,7 +810,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     }
 
     public Result<CitizenBirthEvent, CitizenDemographicState.Failure> schedule(CitizenBirthEvent event) {
-        checkOpen();
+        checkMutation();
         requireNonNull(event);
         if (availableAdmissionSlots() == 0) return err(CitizenDemographicState.Admission.CAPACITY);
         return active.demography().schedule(active.pool(), event).map(scheduled -> {
@@ -826,7 +832,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
 
     public CitizenBirthQueue.Report advanceDemography(long seed, long targetDay, int budget,
             Predicate<UUID> resourcesAvailable) {
-        checkOpen();
+        checkMutation();
         requireNonNull(resourcesAvailable);
         if (budget < 0) throw new IllegalArgumentException("Invalid birth inspection budget");
         advanceClock(targetDay, budget);
@@ -1191,7 +1197,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** Caller supplies trusted household and resource approval. Biological checks are shared with delivery. */
     public Result<CitizenBirthEvent, ConceptionFailure> scheduleBirth(long seed, UUID mother, UUID father,
             boolean resourcesAvailable) {
-        checkOpen();
+        checkMutation();
         requireNonNull(mother);
         requireNonNull(father);
         if (mother.equals(father)) return err(new ConceptionPlanning(
@@ -1330,7 +1336,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** The internal observer runs only after a successful reservation. */
     private PairingReport planFamilies(long seed, int budget, BiPredicate<UUID, UUID> householdEligible,
             Predicate<UUID> resourcesAvailable, Consumer<UUID> reserved) {
-        checkOpen();
+        checkMutation();
         requireNonNull(householdEligible);
         requireNonNull(resourcesAvailable);
         if (budget < 0) throw new IllegalArgumentException("Negative pairing budget");
@@ -1400,7 +1406,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public DemographyReport simulateDay(long seed, long targetDay, int eventBudget, int pairBudget,
             Function<UUID, CitizenWorldContracts.ResourceObservation> observations,
             BiPredicate<UUID, UUID> householdEligible) {
-        checkOpen();
+        checkMutation();
         requireNonNull(observations);
         requireNonNull(householdEligible);
         if (eventBudget < 0 || pairBudget < 0 || targetDay < day()) {
@@ -1477,7 +1483,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
 
     /** The world coordinator may withhold acknowledgement after a failed directory barrier. */
     boolean finishCheckpoint(Checkpoint ticket, boolean durable) {
-        checkOpen();
+        checkMutation();
         if (ticket == null || ticket != outstanding) throw new IllegalArgumentException("Foreign spatial checkpoint");
         boolean written = ticket.release();
         outstanding = null;
@@ -1532,7 +1538,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
 
     /** No dirty acknowledgement until the atomic current-format save succeeds. */
     public boolean checkpoint() throws IOException {
-        checkOpen();
+        checkMutation();
         if (outstanding != null) throw new IllegalStateException("Spatial checkpoint already outstanding");
         if (!dirty) return false;
         active.saveStreaming(path);
@@ -1544,10 +1550,9 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     @Override
     public void close() {
         if (closed) return;
-        checkOpen();
         // Reject reentrant shutdown before cancelling a detached checkpoint or
         // releasing any derived reservation. The active birth pass owns the pool.
-        active.requireIdle();
+        checkMutation();
         if (outstanding != null) finishCheckpoint(outstanding);
         releaseProjectionOrder();
         releaseDemographicSnapshot();

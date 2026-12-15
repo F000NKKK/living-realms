@@ -1795,7 +1795,7 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
-    void rejectedReentrantShutdownPreservesCheckpointAndDerivedReservations() throws IOException {
+    void rejectedReentrantMutationsPreserveCheckpointAndDerivedReservations() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
             var file = directory.resolve("reentrant-shutdown-" + backend + ".lrsp");
@@ -1812,7 +1812,8 @@ final class WorldSpatialCitizenSessionTest {
                     first = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
                     second = session.scheduleBirth(42, secondMother, secondFather, true).ok().toOptional().orElseThrow();
                     assertTrue(session.prepareTransportOccupancy());
-                    assertEquals(4, session.projectionBatch(0, 4).candidates().size());
+                    var batch = session.projectionBatch(0, 4);
+                    assertEquals(4, batch.candidates().size());
                     var checkpointBudget = budget.child(65536);
                     var ticket = session.prepareCheckpoint(checkpointBudget).ok().toOptional().orElseThrow()
                             .toOptional().orElseThrow();
@@ -1826,6 +1827,35 @@ final class WorldSpatialCitizenSessionTest {
                         assertTrue(occupancy > 0);
                         assertTrue(order > 0);
                         assertThrows(IllegalStateException.class, session::close);
+                        var intruder = new UUID(9, 9);
+                        var rest = new CitizenPosition.Rest(CENTER, 0);
+                        var trade = CitizenSkills.Trade.BUILDER;
+                        assertThrows(IllegalStateException.class, () -> session.admit(intruder, HOME));
+                        assertThrows(IllegalStateException.class, () -> session.ensureInitialCrew(HOME));
+                        assertThrows(IllegalStateException.class, () -> session.awardWork(HOME, mother, trade, 1));
+                        assertThrows(IllegalStateException.class, () -> session.teachSkill(HOME, mother, father, trade));
+                        assertThrows(IllegalStateException.class, () -> session.placeRest(mother, WORLD, rest, 8));
+                        assertThrows(IllegalStateException.class, () -> session.unplace(mother, 8));
+                        assertThrows(IllegalStateException.class, () -> session.placeUnassigned(HOME, CENTER,
+                                point -> fail("Mutation must fail before reading terrain"), 8));
+                        assertThrows(IllegalStateException.class, () -> session.synchronize(mother, 8));
+                        assertThrows(IllegalStateException.class, () -> session.maintainSpatial(batch, 8, 8));
+                        assertThrows(IllegalStateException.class, () -> session.step(mother, WORLD, CENTER,
+                                new BlockPoint(1, 64, 0), 8));
+                        assertThrows(IllegalStateException.class, () -> session.schedule(second));
+                        assertThrows(IllegalStateException.class, () -> session.scheduleBirth(42, mother, father, true));
+                        assertThrows(IllegalStateException.class, () -> session.planFamilies(42, 4,
+                                (x, y) -> fail("No pairing"), x -> fail("No resource read")));
+                        assertThrows(IllegalStateException.class, () -> session.advanceDemography(42, session.day(), 0,
+                                x -> fail("No recursive delivery")));
+                        assertThrows(IllegalStateException.class, () -> session.simulateDay(42, session.day(), 0, 0,
+                                x -> fail("No recursive simulation"), (x, y) -> fail("No pairing")));
+                        assertThrows(IllegalStateException.class, () -> session.finishCheckpoint(ticket));
+                        assertEquals(4, session.count());
+                        assertEquals(2, session.pendingBirths());
+                        assertTrue(session.referenceFor(intruder).isNone());
+                        assertTrue(session.rest(mother).isNone());
+                        assertTrue(session.skills(mother).isNone());
                         assertEquals(retained, budget.reservedBytes());
                         assertEquals(ticketBytes, checkpointBudget.reservedBytes());
                         assertEquals(occupancy, session.occupancyReservedBytes());
