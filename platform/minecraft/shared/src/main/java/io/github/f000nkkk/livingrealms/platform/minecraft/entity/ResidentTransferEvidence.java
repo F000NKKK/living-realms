@@ -159,6 +159,24 @@ public final class ResidentTransferEvidence {
                 && inventory.exclusiveTransportClaim(resident, order);
     }
 
+    /** Exact deposit release observation, separate from ordinary AFTER custody evidence. */
+    CitizenPocketInventory.DepositClaims depositClaims(CitizenPocketInventory inventory,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selected) {
+        if (selected.transfer() != io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT
+                || !authenticates(selected)) return CitizenPocketInventory.DepositClaims.CONFLICT;
+        return inventory.depositClaims(selected.worker(), selected.order().id(),
+                image.cargo().stream().map(Cell::index).toList());
+    }
+
+    /** Owner-only primitive after independent durable release authorization. No cargo mutation. */
+    boolean releaseConfirmedDeposit(CitizenPocketInventory inventory,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selected) {
+        if (selected.transfer() != io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT
+                || !authenticates(selected)) return false;
+        return inventory.releaseConfirmedDeposit(selected.worker(), selected.order().id(),
+                image.cargo().stream().map(Cell::index).toList());
+    }
+
     /** Detached full saved stock image, including unchanged and empty cells. No custody authority. */
     public boolean matchesStockAfter(List<ItemStack> stock) {
         if (stock.size() != BARREL_SLOTS || image.after().size() != BARREL_SLOTS) return false;

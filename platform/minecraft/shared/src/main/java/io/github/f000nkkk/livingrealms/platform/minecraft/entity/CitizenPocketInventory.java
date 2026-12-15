@@ -298,6 +298,53 @@ final class CitizenPocketInventory extends SavedData {
         return count == units ? Optional.of(List.copyOf(changes)) : Optional.empty();
     }
 
+    enum DepositClaims { HELD, RELEASED, CONFLICT }
+
+    /**
+     * Classify exact empty deposit cells. No missing/foreign/partial claim is
+     * interpreted as a completed delivery. RELEASED is only a local observation;
+     * a separate durable completion and release protocol must authorize it.
+     */
+    DepositClaims depositClaims(UUID resident, UUID order, List<Integer> expected) {
+        requireNonNull(resident);
+        requireNonNull(order);
+        if (workClaim(resident).equals(order) || expected.isEmpty() || expected.size() > SLOTS
+                || !exclusiveTransportClaim(resident, order)) return DepositClaims.CONFLICT;
+        var seen = new HashSet<Integer>();
+        for (int index : expected) {
+            if (!indexValid(index) || !seen.add(index)) return DepositClaims.CONFLICT;
+        }
+        var inventory = rows.get(resident);
+        // Empty unclaimed inventories may be omitted by the native archive codec.
+        if (inventory == null) return DepositClaims.RELEASED;
+        int held = 0;
+        for (int index = 0; index < SLOTS; index++) {
+            var claim = inventory.claims[index];
+            if (seen.contains(index)) {
+                if (!inventory.slots.getItem(index).isEmpty()
+                        || (claim != null && !order.equals(claim))) return DepositClaims.CONFLICT;
+                if (order.equals(claim)) held++;
+            } else if (order.equals(claim)) {
+                return DepositClaims.CONFLICT;
+            }
+        }
+        if (held == expected.size()) return DepositClaims.HELD;
+        return held == 0 ? DepositClaims.RELEASED : DepositClaims.CONFLICT;
+    }
+
+    /**
+     * Exact, idempotent native release primitive. The host must first establish
+     * durable completion and hold the resident against competing inventory work.
+     * No items are removed; conflicting or partial reservations remain untouched.
+     */
+    boolean releaseConfirmedDeposit(UUID resident, UUID order, List<Integer> expected) {
+        return switch (depositClaims(resident, order, expected)) {
+            case CONFLICT -> false;
+            case RELEASED -> true;
+            case HELD -> release(resident, order) == expected.size();
+        };
+    }
+
     /** Do not release transport holds while there are still physical items in them. */
     boolean releaseEmptyTransport(UUID resident, UUID order) {
         requireNonNull(order);

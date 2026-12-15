@@ -493,14 +493,60 @@ final class CitizenPocketInventoryTest {
         assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, sync).isEmpty());
         writePocketArchive(file, version, pockets, registries);
         var released = roundTrip(pockets);
-        assertTrue(released.releaseEmptyTransport(FIRST, order.id()));
+        var evidence = ResidentTransferEvidence.decode(bytes, ops, selected).orElseThrow();
+        assertEquals(CitizenPocketInventory.DepositClaims.HELD, evidence.depositClaims(released, selected));
+        var completion = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.sealCompletion(
+                journal, selected, version, proof.evidenceIdentity(), sync);
+        assertTrue(MinecraftSavedTransportCargo.forceReleasedDeposit(directory, version, journal,
+                completion, registries, sync).isEmpty());
+        assertFalse(evidence.releaseConfirmedDeposit(foreign, selected));
+        assertEquals(CitizenPocketInventory.DepositClaims.CONFLICT, evidence.depositClaims(foreign, selected));
+        assertTrue(evidence.releaseConfirmedDeposit(released, selected));
+        assertTrue(evidence.releaseConfirmedDeposit(released, selected));
+        assertEquals(CitizenPocketInventory.DepositClaims.RELEASED, evidence.depositClaims(released, selected));
         assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, ignored -> {
             writePocketArchive(file, version, released, registries);
             return io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.FORCED;
         }).isEmpty());
         assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, sync).isEmpty());
+        var releaseProof = MinecraftSavedTransportCargo.forceReleasedDeposit(directory, version, journal,
+                completion, registries, sync).orElseThrow();
+        assertEquals(completion, releaseProof.completion());
+        assertEquals(journal.toAbsolutePath().normalize(), releaseProof.journal());
+        assertTrue(MinecraftSavedTransportCargo.forceReleasedDeposit(directory, version + 1, journal,
+                completion, registries, sync).isEmpty());
+        assertTrue(MinecraftSavedTransportCargo.forceReleasedDeposit(directory, version, journal,
+                completion, registries, ignored -> {
+                    writePocketArchive(file, version, pockets, registries);
+                    return io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.FORCED;
+                }).isEmpty());
         assertTrue(pockets.claim(FIRST, 0).isPresent());
         assertEquals(7, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+        assertEquals(7, released.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+    }
+
+    @Test
+    void depositReleaseRequiresExactEmptyClaimSetAndDoesNotTouchForeignCells() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var other = new UUID(0, 101);
+        var sample = new ItemStack(Items.COBBLESTONE, 1);
+        assertTrue(pockets.reserveTransport(FIRST, order, sample, 65));
+        assertFalse(pockets.releaseConfirmedDeposit(FIRST, order, List.of(0)));
+        assertFalse(pockets.releaseConfirmedDeposit(FIRST, order, List.of(0, 0)));
+        assertEquals(CitizenPocketInventory.DepositClaims.CONFLICT, pockets.depositClaims(FIRST, order, List.of(0, 2)));
+        assertTrue(pockets.claim(FIRST, 0).isPresent());
+        assertTrue(pockets.claim(FIRST, 1).isPresent());
+        assertTrue(pockets.reserveTransport(FIRST, other, sample, 1));
+        assertTrue(pockets.releaseConfirmedDeposit(FIRST, order, List.of(0, 1)));
+        assertEquals(other, pockets.claim(FIRST, 2).orElseThrow());
+        assertTrue(pockets.releaseConfirmedDeposit(FIRST, order, List.of(0, 1)));
+        assertTrue(pockets.insert(FIRST, sample).isEmpty());
+        assertEquals(CitizenPocketInventory.DepositClaims.CONFLICT, pockets.depositClaims(FIRST, order, List.of(0, 1)));
+        assertFalse(pockets.releaseConfirmedDeposit(FIRST, order, List.of(0, 1)));
+        assertEquals(1, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+        assertEquals(CitizenPocketInventory.DepositClaims.RELEASED,
+                new CitizenPocketInventory().depositClaims(FIRST, order, List.of(0, 1)));
     }
 
     private static void writePocketArchive(java.nio.file.Path file, int version, CitizenPocketInventory pockets,

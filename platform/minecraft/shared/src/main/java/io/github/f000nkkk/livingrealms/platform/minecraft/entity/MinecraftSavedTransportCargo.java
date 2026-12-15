@@ -84,19 +84,90 @@ public final class MinecraftSavedTransportCargo {
                 journal, dataVersion));
     }
 
+    /**
+     * Distinct post-release persistence proof. Never substitute this for the
+     * pre-release cargo proof. Host must keep the original worker and endpoints
+     * reserved and validate the durable completion under native write exclusion.
+     */
+    public static final class ReleasedEvidence {
+        private final CitizenTransportJournal.Completion completion;
+        private final Path journal;
+
+        private ReleasedEvidence(CitizenTransportJournal.Completion completion, Path journal) {
+            this.completion = completion;
+            this.journal = journal.toAbsolutePath().normalize();
+        }
+
+        public CitizenTransportJournal.Completion completion() { return completion; }
+        public Path journal() { return journal; }
+    }
+
+    /**
+     * Observe only the exact empty, released cells of a previously selected
+     * completed deposit. No file deletion or logical order retirement here.
+     * Readable completion alone is not authority: the caller supplies the
+     * independently retained completion identity and owns its durability barrier.
+     */
+    public static Optional<ReleasedEvidence> forceReleasedDeposit(Path dataDirectory, int dataVersion,
+            Path journal, CitizenTransportJournal.Completion expected,
+            HolderLookup.Provider registries, DirectorySync host) throws IOException {
+        var selected = expected.selected();
+        if (dataVersion != expected.dataVersion() || selected.transfer() != CitizenTransportOrders.Transfer.DEPOSIT) {
+            return Optional.empty();
+        }
+        if (!expected.equals(CitizenTransportJournal.inspectCompletion(journal, selected, dataVersion))) {
+            return Optional.empty();
+        }
+        var file = ID.withSuffix(".dat").resolveAgainst(dataDirectory);
+        byte[] before = CitizenTransportJournal.loadForReview(journal, selected);
+        if (!expected.evidenceIdentity().equals(CitizenTransportJournal.evidenceIdentity(before))) {
+            return Optional.empty();
+        }
+        var ops = RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
+        var evidence = ResidentTransferEvidence.decode(before, ops, selected).orElse(null);
+        if (evidence == null || !released(file, dataVersion, selected, evidence, registries)) {
+            return Optional.empty();
+        }
+        try (var channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS)) {
+            channel.force(true);
+        }
+        if (host.force(file.getParent()) != DirectorySync.Outcome.FORCED) {
+            throw new IOException("Resident release directory durability is unsupported");
+        }
+        if (!expected.equals(CitizenTransportJournal.inspectCompletion(journal, selected, dataVersion))
+                || !Arrays.equals(before, CitizenTransportJournal.loadForReview(journal, selected))
+                || !released(file, dataVersion, selected, evidence, registries)) {
+            return Optional.empty();
+        }
+        return Optional.of(new ReleasedEvidence(expected, journal));
+    }
+
+    private static boolean released(Path file, int version, CitizenTransportJournal.Selection selected,
+            ResidentTransferEvidence evidence, HolderLookup.Provider registries) throws IOException {
+        var inventory = readInventory(file, version, registries);
+        return inventory != null && evidence.depositClaims(inventory, selected)
+                == CitizenPocketInventory.DepositClaims.RELEASED;
+    }
+
     private static boolean matches(Path file, int version, CitizenTransportJournal.Selection selected,
             ResidentTransferEvidence evidence, HolderLookup.Provider registries) throws IOException {
+        var inventory = readInventory(file, version, registries);
+        return inventory != null && evidence.matchesCargoAfter(inventory, selected.worker(), selected.order().id());
+    }
+
+    private static CitizenPocketInventory readInventory(Path file, int version,
+            HolderLookup.Provider registries) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > FILE_LIMIT) {
-            return false;
+            return null;
         }
         try (var input = Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             var root = NbtIo.readCompressed(input, NbtAccounter.create(NBT_LIMIT));
-            if (!(root.get("DataVersion") instanceof IntTag marker) || marker.value() != version) return false;
+            if (!(root.get("DataVersion") instanceof IntTag marker) || marker.value() != version) return null;
             var data = root.getCompound("data").orElse(null);
-            if (data == null) return false;
+            if (data == null) return null;
             var ops = RegistryOps.create(NbtOps.INSTANCE, registries);
-            var inventory = CitizenPocketInventory.CODEC.parse(ops, data).result().orElse(null);
-            return inventory != null && evidence.matchesCargoAfter(inventory, selected.worker(), selected.order().id());
+            return CitizenPocketInventory.CODEC.parse(ops, data).result().orElse(null);
         } catch (RuntimeException failure) {
             throw new IOException("Cannot decode saved resident inventory", failure);
         }
