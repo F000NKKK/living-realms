@@ -1054,6 +1054,23 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         return new ProjectionBatch(index, candidates);
     }
 
+    /**
+     * A single transport candidate from the already accounted projection order.
+     * Never build a global snapshot or fall back to a transient full-world scan
+     * in the transport admission lane. Projection maintenance owns cache renewal.
+     */
+    public java.util.Optional<ProjectionCandidate> transportCandidate(int index, int observedCount) {
+        checkOpen();
+        if (index < 0 || index >= observedCount || projectionOrder == null
+                || projectionOrder.size() != observedCount || count() != observedCount) {
+            return java.util.Optional.empty();
+        }
+        var state = projectionState(projectionOrder.get(index));
+        var settlement = settlements.registry().find(state.identity().settlement()).toOptional().orElse(null);
+        return settlement == null ? java.util.Optional.empty()
+                : java.util.Optional.of(new ProjectionCandidate(settlement, state));
+    }
+
     private HashMap<UUID, Integer> pendingBySettlement() {
         return new HashMap<>(active.demography().pendingBySettlement());
     }

@@ -84,6 +84,8 @@ public final class CitizenTransportOrders {
             Priority.URGENT, Priority.NORMAL, Priority.URGENT, Priority.LOW,
             Priority.URGENT, Priority.NORMAL, Priority.URGENT);
     private int dispatchTurn;
+    // One transient cursor per queued order; removed on every exit from QUEUED.
+    private final Map<UUID, Long> dispatchProbes = new HashMap<>();
     private final Map<UUID, Transfer> uncertainTransfers = new HashMap<>();
     private long revision;
 
@@ -286,6 +288,27 @@ public final class CitizenTransportOrders {
         return Optional.empty();
     }
 
+    /** A detached observation choice, not assignment or permission authority. */
+    public record DispatchProbe(Ticket queued, int residentIndex, int variant) {}
+
+    /**
+     * Rotate orders by priority and residents independently per order. For a stable
+     * resident count and variant count, every pair is visited exactly once per cycle.
+     * No Cartesian-product allocation; at most one cursor per queued order.
+     * Count changes normalize the existing cursor; progress is deliberately transient.
+     */
+    public synchronized Optional<DispatchProbe> nextDispatchProbe(int residents, int variants) {
+        if (residents < 0 || variants < 1) throw new IllegalArgumentException("Invalid dispatch dimensions");
+        if (residents == 0) return Optional.empty();
+        var ticket = nextDispatchCandidate().orElse(null);
+        if (ticket == null) return Optional.empty();
+        var id = ticket.order().id();
+        long combinations = (long) residents * variants;
+        long cursor = dispatchProbes.getOrDefault(id, 0L) % combinations;
+        dispatchProbes.put(id, (cursor + 1) % combinations);
+        return Optional.of(new DispatchProbe(ticket, (int) (cursor % residents), (int) (cursor / residents)));
+    }
+
     /** One fair retirement candidate, without a world scan or snapshot allocation. */
     public synchronized Optional<Ticket> nextReleasedCandidate() {
         var cursor = releasedOrders.iterator();
@@ -319,6 +342,7 @@ public final class CitizenTransportOrders {
         entries.remove(order.id());
         releasedOrders.remove(order.id());
         queuedOrders.get(order.priority()).remove(order.id());
+        dispatchProbes.remove(order.id());
         var key = scope(order);
         var ids = scopes.get(key);
         ids.remove(order.id());
@@ -361,7 +385,10 @@ public final class CitizenTransportOrders {
     private Ticket replace(Ticket previous, UUID worker, Phase phase) {
         var next = new Ticket(previous.order(), worker, phase);
         entries.put(previous.order().id(), next);
-        if (previous.phase() == Phase.QUEUED) queuedOrders.get(previous.order().priority()).remove(previous.order().id());
+        if (previous.phase() == Phase.QUEUED) {
+            queuedOrders.get(previous.order().priority()).remove(previous.order().id());
+            dispatchProbes.remove(previous.order().id());
+        }
         if (phase == Phase.QUEUED) queuedOrders.get(previous.order().priority()).add(previous.order().id());
         if (previous.phase() == Phase.RELEASE_CONFIRMED) releasedOrders.remove(previous.order().id());
         if (phase == Phase.RELEASE_CONFIRMED) releasedOrders.add(previous.order().id());

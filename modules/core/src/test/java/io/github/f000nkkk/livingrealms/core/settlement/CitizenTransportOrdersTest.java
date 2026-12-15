@@ -85,6 +85,47 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void dispatchProbesRotateEachOrderIndependentlyThroughEveryResidentAndVariant() {
+        var orders = new CitizenTransportOrders();
+        var a = order(1, 0, 1, NORMAL);
+        var b = order(2, 2, 3, NORMAL);
+        assertTrue(orders.submit(a));
+        assertTrue(orders.submit(b));
+        assertTrue(orders.nextDispatchProbe(0, 2).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> orders.nextDispatchProbe(3, 0));
+        long revision = orders.checkpointAfter(-1).orElseThrow().revision();
+        for (int i = 0; i < 7; i++) {
+            for (var order : List.of(a, b)) {
+                var probe = orders.nextDispatchProbe(3, 2).orElseThrow();
+                assertEquals(order, probe.queued().order());
+                assertEquals(i % 3, probe.residentIndex());
+                assertEquals(i % 6 / 3, probe.variant());
+            }
+        }
+        assertTrue(orders.checkpointAfter(revision).isEmpty());
+    }
+
+    @Test
+    void dispatchProbeCursorResetsAfterAssignmentAndRequeueOrIdReuse() {
+        var orders = new CitizenTransportOrders();
+        var order = order(1, 0, 1, NORMAL);
+        assertTrue(orders.submit(order));
+        var first = orders.nextDispatchProbe(4, 3).orElseThrow();
+        assertEquals(1, orders.nextDispatchProbe(4, 3).orElseThrow().residentIndex());
+        var assigned = orders.assign(first.queued(), id(90), 3, 3, 3).orElseThrow();
+        assertTrue(orders.interrupt(assigned));
+        var retry = orders.nextDispatchProbe(4, 3).orElseThrow();
+        assertNotSame(first.queued(), retry.queued());
+        assertEquals(0, retry.residentIndex());
+        assertEquals(0, retry.variant());
+        assertTrue(orders.cancelQueued(retry.queued()));
+        assertTrue(orders.submit(order));
+        assertEquals(0, orders.nextDispatchProbe(4, 3).orElseThrow().residentIndex());
+        var restored = CitizenTransportOrders.restore(orders.limits(), orders.snapshot()).orElseThrow();
+        assertEquals(0, restored.nextDispatchProbe(4, 3).orElseThrow().residentIndex());
+    }
+
+    @Test
     void multiStackOrdersRequireActualCarrierCapacityAndCompleteConfirmation() {
         var orders = new CitizenTransportOrders();
         var order = new CitizenTransportOrders.Order(id(1), id(10), id(100), WORLD,
