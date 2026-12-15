@@ -120,6 +120,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private FamilyFacts cachedFamilyFacts;
     private AgeIndex cachedAges;
     private long pairingCursor;
+    private boolean observingPair;
     private boolean dirty;
     private long mutationVersion;
     private Checkpoint outstanding;
@@ -215,9 +216,10 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         registry.size();
     }
 
-    /** Resource observers can read live state, but cannot mutate an active birth pass. */
+    /** Demographic observers can read live state, but cannot mutate the current pass. */
     private void checkMutation() {
         checkOpen();
+        if (observingPair) throw new IllegalStateException("Reentrant family planning mutation");
         active.requireIdle();
     }
 
@@ -1163,8 +1165,9 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
      * Pending-first link order is preserved when rebuilding the index. */
     private FamilyFacts familyFacts(List<CitizenPosition.DemographicRow> rows) {
         int pendingCount = pendingBirths();
-        if (cachedFamilyFacts != null && demographicRows == rows
-                && cachedFamilyFacts.pendingCount() == pendingCount) return cachedFamilyFacts;
+        // A retained fact index belongs to the current retained rows: replacing
+        // or refusing that snapshot clears both derived indexes before capture.
+        if (cachedFamilyFacts != null && cachedFamilyFacts.pendingCount() == pendingCount) return cachedFamilyFacts;
         var index = new Households();
         var busy = new HashSet<UUID>();
         var lastBirth = new HashMap<UUID, Long>();
@@ -1311,7 +1314,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     }
 
     private AgeIndex ageIndex(List<CitizenPosition.DemographicRow> rows, long now) {
-        if (cachedAges != null && demographicRows == rows) {
+        // residentDemography clears the age index before any replacement or fallback.
+        if (cachedAges != null) {
             cachedAges.advance(now);
             return cachedAges;
         }
@@ -1384,8 +1388,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             UUID maternal = mother.citizen();
             UUID paternal = fathers.get((int) (ordinal - start));
             if (busy.contains(maternal)) continue;
-            if (!index.allows(maternal, paternal) || !householdEligible.test(maternal, paternal)
-                    || !resourcesAvailable.test(mother.settlement())) continue;
+            if (!index.allows(maternal, paternal) || !observePair(maternal, paternal, mother.settlement(),
+                    householdEligible, resourcesAvailable)) continue;
             if (scheduleBirth(seed, maternal, paternal, true).isOk()) {
                 // The scheduling path updates retained facts. A transient
                 // planning view (memory refusal) still needs its own update.
@@ -1396,6 +1400,17 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             }
         }
         return new PairingReport(inspected, scheduled);
+    }
+
+    /** Both external predicates share the read-only boundary, including exceptional exits. */
+    private boolean observePair(UUID mother, UUID father, UUID settlement,
+            BiPredicate<UUID, UUID> householdEligible, Predicate<UUID> resourcesAvailable) {
+        observingPair = true;
+        try {
+            return householdEligible.test(mother, father) && resourcesAvailable.test(settlement);
+        } finally {
+            observingPair = false;
+        }
     }
 
     public record DemographyReport(CitizenBirthQueue.Report births, PairingReport pairs) {}
@@ -1455,6 +1470,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** Conservative detached graph accounting, including partition metadata. */
     public Result<Option<Checkpoint>, MemoryError> prepareCheckpoint(MemoryBudget budget) throws IOException {
         checkOpen();
+        if (observingPair) throw new IOException("Family planning observation still in progress");
         requireNonNull(budget);
         if (outstanding != null) throw new IllegalStateException("Spatial checkpoint already outstanding");
         if (!dirty) return ok(none());

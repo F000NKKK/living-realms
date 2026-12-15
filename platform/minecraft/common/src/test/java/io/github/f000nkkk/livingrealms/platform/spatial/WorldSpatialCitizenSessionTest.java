@@ -773,6 +773,65 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void familyObserversCannotMutateOrCaptureAndFailureReleasesTheGuard() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("pair-observer-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var outsider = new UUID(9, 9);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertTrue(session.checkpoint());
+                    var checkpointBudget = budget.child(65536);
+                    var stop = new IllegalStateException("observer failed");
+                    assertSame(stop, assertThrows(IllegalStateException.class, () ->
+                            session.planFamilies(42, 4, (a, b) -> {
+                                assertEquals(4, session.count());
+                                assertTrue(session.householdAllows(a, b));
+                                assertThrows(IllegalStateException.class, () -> session.admit(outsider, HOME));
+                                assertThrows(IllegalStateException.class, session::close);
+                                assertThrows(IOException.class, () -> session.prepareCheckpoint(checkpointBudget));
+                                throw stop;
+                            }, id -> fail("Household observer did not approve"))));
+                    assertFalse(session.isDirty());
+                    assertEquals(0, session.pendingBirths());
+                    assertEquals(0, checkpointBudget.reservedBytes());
+
+                    var report = session.simulateDay(42, 0, 0, 4, id -> {
+                        assertEquals(HOME, id);
+                        assertEquals(4, session.count());
+                        assertThrows(IllegalStateException.class, () -> session.scheduleBirth(42, mother, father, true));
+                        assertThrows(IllegalStateException.class, () -> session.advanceDemography(42, 0, 0,
+                                ignored -> fail("Recursive delivery")));
+                        assertThrows(IllegalStateException.class, session::checkpoint);
+                        assertThrows(IOException.class, () -> session.prepareCheckpoint(checkpointBudget));
+                        return new CitizenWorldContracts.ResourceObservation(true, 1000, 5);
+                    }, (a, b) -> a.equals(mother) && b.equals(father));
+                    assertEquals(1, report.pairs().scheduled());
+                    assertEquals(1, session.pendingBirths());
+                    assertEquals(4, session.count());
+                    assertTrue(session.referenceFor(outsider).isNone());
+                    assertEquals(0, checkpointBudget.reservedBytes());
+                    assertTrue(session.checkpoint());
+                    assertTrue(session.admit(outsider, HOME).isOk());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(5, session.count());
+                    assertEquals(1, session.pendingBirths());
+                    assertTrue(session.householdAllows(mother, father));
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void pairingBudgetExcludesPendingMothersAndCooldownUntilEligibilityReturns() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
@@ -1855,7 +1914,7 @@ final class WorldSpatialCitizenSessionTest {
                         assertEquals(2, session.pendingBirths());
                         assertTrue(session.referenceFor(intruder).isNone());
                         assertTrue(session.rest(mother).isNone());
-                        assertTrue(session.skills(mother).isNone());
+                        assertEquals(some(CitizenSkills.EMPTY), session.skills(mother));
                         assertEquals(retained, budget.reservedBytes());
                         assertEquals(ticketBytes, checkpointBudget.reservedBytes());
                         assertEquals(occupancy, session.occupancyReservedBytes());
