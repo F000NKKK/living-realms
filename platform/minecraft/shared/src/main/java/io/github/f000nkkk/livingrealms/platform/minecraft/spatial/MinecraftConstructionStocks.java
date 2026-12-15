@@ -12,6 +12,7 @@ import java.util.UUID;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
@@ -48,8 +49,22 @@ final class MinecraftConstructionStocks extends SavedData {
             BlockPos.CODEC.fieldOf("max").forGetter(Quarry::max)
     ).apply(instance, Quarry::new));
 
+    record Grove(BlockPos min, BlockPos max) {
+        Cuboid bounds() { return new Cuboid(point(min), point(max)); }
+
+        boolean valid(BlockPoint stock) {
+            return min.getX() <= max.getX() && min.getY() <= max.getY() && min.getZ() <= max.getZ()
+                    && validGrove(bounds(), stock);
+        }
+    }
+
+    private static final Codec<Grove> GROVE = RecordCodecBuilder.create(instance -> instance.group(
+            BlockPos.CODEC.fieldOf("min").forGetter(Grove::min),
+            BlockPos.CODEC.fieldOf("max").forGetter(Grove::max)
+    ).apply(instance, Grove::new));
+
     record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos position,
-            Optional<Quarry> quarry, Optional<BlockPos> workshop) {}
+            Optional<Quarry> quarry, Optional<BlockPos> workshop, Optional<Grove> grove) {}
 
     private static final Codec<Entry> ENTRY = RecordCodecBuilder.create(instance -> instance.group(
             UUIDUtil.CODEC.fieldOf("settlement").forGetter(Entry::settlement),
@@ -57,7 +72,8 @@ final class MinecraftConstructionStocks extends SavedData {
             Identifier.CODEC.fieldOf("dimension").forGetter(Entry::dimension),
             BlockPos.CODEC.fieldOf("position").forGetter(Entry::position),
             QUARRY.optionalFieldOf("quarry").forGetter(Entry::quarry),
-            BlockPos.CODEC.optionalFieldOf("workshop").forGetter(Entry::workshop)
+            BlockPos.CODEC.optionalFieldOf("workshop").forGetter(Entry::workshop),
+            GROVE.optionalFieldOf("grove").forGetter(Entry::grove)
     ).apply(instance, Entry::new));
 
     static final Codec<MinecraftConstructionStocks> CODEC = ENTRY.listOf(0, CAPACITY)
@@ -76,8 +92,12 @@ final class MinecraftConstructionStocks extends SavedData {
                     || entry.workshop().filter(bench -> !validWorkshop(point(entry.position()), point(bench))
                             || entry.quarry().filter(quarry -> StarterSupplyQuarry.touchesColumn(
                                     quarry.bounds(), point(bench))).isPresent()).isPresent()
+                    || entry.grove().filter(grove -> !grove.valid(point(entry.position()))
+                            || entry.quarry().filter(quarry -> overlapsColumns(grove.bounds(), quarry.bounds())).isPresent()
+                            || entry.workshop().filter(bench -> StarterSupplyQuarry.touchesColumn(
+                                    grove.bounds(), point(bench))).isPresent()).isPresent()
                     || stocks.entries.putIfAbsent(entry.settlement(), entry) != null) {
-                return DataResult.error(() -> "Invalid quarry or duplicate construction stock settlement");
+                return DataResult.error(() -> "Invalid extraction designation or duplicate construction stock settlement");
             }
         }
         return DataResult.success(stocks);
@@ -116,13 +136,14 @@ final class MinecraftConstructionStocks extends SavedData {
             return Change.REFUSED;
         }
         var previous = entries.get(settlement.id());
-        if (previous.workshop().filter(bench -> StarterSupplyQuarry.touchesColumn(area, point(bench))).isPresent()) {
+        if (previous.workshop().filter(bench -> StarterSupplyQuarry.touchesColumn(area, point(bench))).isPresent()
+                || previous.grove().filter(grove -> overlapsColumns(area, grove.bounds())).isPresent()) {
             return Change.REFUSED;
         }
         var quarry = new Quarry(block(area.min()), block(area.max()));
         if (previous.quarry().filter(quarry::equals).isPresent()) return Change.SAME;
         entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(),
-                previous.dimension(), previous.position(), Optional.of(quarry), previous.workshop()));
+                previous.dimension(), previous.position(), Optional.of(quarry), previous.workshop(), previous.grove()));
         return Change.ASSIGNED;
     }
 
@@ -143,13 +164,49 @@ final class MinecraftConstructionStocks extends SavedData {
         if (!source(settlement).isSomeAnd(stock -> validWorkshop(stock, bench))
                 || !settlement.territory().contains(bench)) return Change.REFUSED;
         var previous = entries.get(settlement.id());
-        if (previous.quarry().filter(quarry -> StarterSupplyQuarry.touchesColumn(quarry.bounds(), bench)).isPresent()) {
+        if (previous.quarry().filter(quarry -> StarterSupplyQuarry.touchesColumn(quarry.bounds(), bench)).isPresent()
+                || previous.grove().filter(grove -> StarterSupplyQuarry.touchesColumn(grove.bounds(), bench)).isPresent()) {
             return Change.REFUSED;
         }
         var selected = block(bench);
         if (previous.workshop().filter(selected::equals).isPresent()) return Change.SAME;
         entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(),
-                previous.dimension(), previous.position(), previous.quarry(), Optional.of(selected)));
+                previous.dimension(), previous.position(), previous.quarry(), Optional.of(selected), previous.grove()));
+        return Change.ASSIGNED;
+    }
+
+    static boolean overlapsColumns(Cuboid first, Cuboid second) {
+        return first.min().x() <= second.max().x() && second.min().x() <= first.max().x()
+                && first.min().z() <= second.max().z() && second.min().z() <= first.max().z();
+    }
+
+    private static boolean validGrove(Cuboid area, BlockPoint stock) {
+        return !StarterWoodSearch.roots(area).isEmpty() && !StarterSupplyQuarry.touchesColumn(area, stock);
+    }
+
+    /** Previously authorized successful harvest; live terrain and demand must still be checked. */
+    Option<Cuboid> grove(Settlement settlement) {
+        if (source(settlement).isNone()) return none();
+        var area = entries.get(settlement.id()).grove().map(Grove::bounds)
+                .filter(value -> settlement.territory().contains(value.min())
+                        && settlement.territory().contains(value.max())).orElse(null);
+        return area == null ? none() : some(area);
+    }
+
+    Change assignGrove(Settlement settlement, Cuboid area) {
+        if (!source(settlement).isSomeAnd(stock -> validGrove(area, stock))
+                || !settlement.territory().contains(area.min()) || !settlement.territory().contains(area.max())) {
+            return Change.REFUSED;
+        }
+        var previous = entries.get(settlement.id());
+        if (previous.quarry().filter(quarry -> overlapsColumns(area, quarry.bounds())).isPresent()
+                || previous.workshop().filter(bench -> StarterSupplyQuarry.touchesColumn(area, point(bench))).isPresent()) {
+            return Change.REFUSED;
+        }
+        var selected = new Grove(block(area.min()), block(area.max()));
+        if (previous.grove().filter(selected::equals).isPresent()) return Change.SAME;
+        entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(),
+                previous.dimension(), previous.position(), previous.quarry(), previous.workshop(), Optional.of(selected)));
         return Change.ASSIGNED;
     }
 
@@ -163,7 +220,7 @@ final class MinecraftConstructionStocks extends SavedData {
         if (source(settlement).isSomeAnd(source::equals)) return Change.SAME;
         var dimension = Identifier.parse(settlement.dimension().toString());
         // A changed depot or owner invalidates the old quarry designation.
-        var assignment = new Entry(settlement.id(), settlement.founder(), dimension, block(source), Optional.empty(), Optional.empty());
+        var assignment = new Entry(settlement.id(), settlement.founder(), dimension, block(source), Optional.empty(), Optional.empty(), Optional.empty());
         var previous = entries.get(settlement.id());
         if (previous == null && entries.size() >= CAPACITY) return Change.REFUSED;
         entries.put(settlement.id(), assignment);

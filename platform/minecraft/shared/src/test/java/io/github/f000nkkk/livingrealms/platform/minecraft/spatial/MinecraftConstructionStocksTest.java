@@ -127,6 +127,44 @@ final class MinecraftConstructionStocksTest {
     }
 
     @Test
+    void confirmedGroveSurvivesReloadWithoutSharingInfrastructureColumns() {
+        var stocks = new MinecraftConstructionStocks();
+        var grove = new Cuboid(new BlockPoint(0, 0, 0), new BlockPoint(2, 6, 2));
+        var quarry = new Cuboid(new BlockPoint(6, 3, 5), new BlockPoint(8, 4, 6));
+        var bench = new BlockPoint(4, 5, 7);
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED, stocks.assignGrove(SETTLEMENT, grove));
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, stocks.assign(SETTLEMENT, BARREL));
+        assertTrue(stocks.grove(SETTLEMENT).isNone());
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED, stocks.assignGrove(SETTLEMENT,
+                new Cuboid(new BlockPoint(2, 0, 6), new BlockPoint(4, 6, 8))));
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, stocks.assignGrove(SETTLEMENT, grove));
+        assertEquals(MinecraftConstructionStocks.Change.SAME, stocks.assignGrove(SETTLEMENT, grove));
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED, stocks.assignQuarry(SETTLEMENT,
+                new Cuboid(new BlockPoint(1, 0, 1), new BlockPoint(1, 1, 1))));
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED, stocks.assignWorkshop(SETTLEMENT,
+                new BlockPoint(1, 9, 1)));
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, stocks.assignQuarry(SETTLEMENT, quarry));
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, stocks.assignWorkshop(SETTLEMENT, bench));
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED, stocks.assignGrove(SETTLEMENT,
+                new Cuboid(new BlockPoint(6, 0, 4), new BlockPoint(8, 6, 6))));
+        var saved = MinecraftConstructionStocks.CODEC.encodeStart(JsonOps.INSTANCE, stocks).getOrThrow();
+        var recovered = MinecraftConstructionStocks.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        assertEquals(grove, recovered.grove(SETTLEMENT).toOptional().orElseThrow());
+        assertEquals(quarry, recovered.quarry(SETTLEMENT).toOptional().orElseThrow());
+        assertEquals(bench, recovered.workshop(SETTLEMENT).toOptional().orElseThrow());
+        assertEquals(MinecraftConstructionStocks.Change.SAME, recovered.assign(SETTLEMENT, BARREL));
+        assertEquals(grove, recovered.grove(SETTLEMENT).toOptional().orElseThrow());
+        var wrongOwner = new Settlement(ID, new UUID(0, 3), WORLD, TERRITORY, new Revision(2));
+        assertTrue(recovered.grove(wrongOwner).isNone());
+        var smaller = new Settlement(ID, FOUNDER, WORLD,
+                new Cuboid(new BlockPoint(3, 0, 0), TERRITORY.max()), new Revision(2));
+        assertTrue(recovered.grove(smaller).isNone());
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED,
+                recovered.assign(SETTLEMENT, new BlockPoint(3, 5, 8)));
+        assertTrue(recovered.grove(SETTLEMENT).isNone());
+    }
+
+    @Test
     void rejectsDuplicateSavedIdentities() {
         var stocks = new MinecraftConstructionStocks();
         stocks.assign(SETTLEMENT, BARREL);

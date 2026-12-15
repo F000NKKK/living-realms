@@ -8316,6 +8316,12 @@ public final class MinecraftRealmZones {
             releaseWoodDrops(haul);
             if (arrived && haul.stored == job.work().logCount() && !job.followup()
                     && liveWoodScope(job.owner(), job.settlement(), job.marker(), job.grove())) {
+                constructionStocks.inspect(registry -> {
+                    if (registry.source(job.settlement()).isSomeAnd(job.work().stock()::equals)
+                            && registry.assignGrove(job.settlement(), job.grove()) == MinecraftConstructionStocks.Change.ASSIGNED) {
+                        registry.queueSave(activeServer);
+                    }
+                });
                 woodRefill = new WoodRefill(job.owner(), job.settlement(), job.marker(), job.grove(),
                         job.work().stock(), uiTick + 200);
             }
