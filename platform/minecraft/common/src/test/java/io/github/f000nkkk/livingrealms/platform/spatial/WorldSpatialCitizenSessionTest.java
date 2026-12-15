@@ -2233,10 +2233,15 @@ final class WorldSpatialCitizenSessionTest {
                             42, Math.max(completed.dueDay(), remaining.dueDay()), 2, settlement -> {
                                 assertEquals(HOME, settlement);
                                 if (++observations[0] == 2) throw refusal;
+                                // A read-only observer can rebuild derived facts after the
+                                // pass invalidates them, before the first child is committed.
+                                assertEquals(0, session.agePopulationBySettlement().get(HOME).infants());
+                                assertTrue(session.demographicSnapshotReservedBytes() > 0);
                                 return true;
                             })));
                     assertEquals(5, session.count());
                     assertEquals(1, session.pendingBirths());
+                    assertEquals(1, session.agePopulationBySettlement().get(HOME).infants());
                     assertTrue(session.transportCandidate(0, oldCount).isEmpty());
                     var fresh = session.projectionBatch(0, 8).candidates();
                     assertEquals(5, fresh.size());
@@ -2252,6 +2257,72 @@ final class WorldSpatialCitizenSessionTest {
                 }
             }
             assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void interruptedCancellationRefreshesHouseholdFactsEvenWithoutPopulationGrowth() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            for (boolean readBeforeSchedule : new boolean[] {false, true}) {
+                var budget = new MemoryBudget(1 << 20);
+                var file = directory.resolve("interrupted-cancellation-" + backend + "-" + readBeforeSchedule + ".lrsp");
+                try (var settlements = settlements(budget)) {
+                    long baseline = budget.reservedBytes();
+                    var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                    var otherMother = CitizenWorldContracts.initialIdentity(HOME, 1);
+                    var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                    var otherFather = CitizenWorldContracts.initialIdentity(HOME, 3);
+                    var invalid = CitizenBirthEvent.schedule(HOME, father, mother, 0);
+                    var remaining = CitizenBirthEvent.schedule(HOME, otherMother, father, 0);
+                    CitizenBirthEvent next;
+                    try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                        assertTrue(session.ensureInitialCrew(HOME).isOk());
+                        assertTrue(session.schedule(invalid).isOk());
+                        assertTrue(session.schedule(remaining).isOk());
+                        assertTrue(session.checkpoint());
+                        var interrupted = new IllegalStateException("resource observer interrupted");
+                        int[] reads = {0};
+                        assertSame(interrupted, assertThrows(IllegalStateException.class, () ->
+                                session.advanceDemography(42, remaining.dueDay(), 2, id -> {
+                                    assertEquals(HOME, id);
+                                    if (++reads[0] == 2) throw interrupted;
+                                    assertFalse(session.householdAllows(otherMother, father));
+                                    assertTrue(session.demographicSnapshotReservedBytes() > 0);
+                                    return true;
+                                })));
+                        assertEquals(4, session.count());
+                        assertEquals(1, session.pendingBirths());
+                        assertTrue(session.isDirty());
+                        if (readBeforeSchedule) {
+                            assertTrue(session.householdAllows(otherMother, father));
+                            assertTrue(session.householdAllows(mother, otherFather));
+                        }
+                        next = CitizenBirthEvent.schedule(HOME, mother, otherFather, session.day());
+                        assertTrue(session.schedule(next).isOk());
+                        assertTrue(session.householdAllows(otherMother, father));
+                        assertTrue(session.householdAllows(mother, otherFather));
+                        assertFalse(session.householdAllows(mother, father));
+                        assertEquals(2, session.pendingBirths());
+                        assertTrue(session.checkpoint());
+                        var saved = CitizenSpatialArchive.load(file).births();
+                        assertEquals(java.util.Set.of(remaining, next), new java.util.HashSet<>(saved));
+                    }
+                    assertEquals(baseline, budget.reservedBytes());
+                    try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                        assertTrue(session.householdAllows(otherMother, father));
+                        assertTrue(session.householdAllows(mother, otherFather));
+                        assertEquals(2, session.pendingBirths());
+                        assertEquals(2, session.advanceDemography(42, next.dueDay(), 2, id -> true).completed());
+                        assertEquals(6, session.count());
+                        assertEquals(0, session.pendingBirths());
+                        assertTrue(session.referenceFor(invalid.id()).isNone());
+                        assertTrue(session.residentIds(HOME).containsAll(List.of(remaining.id(), next.id())));
+                        assertTrue(session.checkpoint());
+                    }
+                    assertEquals(baseline, budget.reservedBytes());
+                }
+                assertEquals(0, budget.reservedBytes());
+            }
         }
     }
 
