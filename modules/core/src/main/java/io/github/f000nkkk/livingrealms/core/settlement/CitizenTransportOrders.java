@@ -369,6 +369,12 @@ public final class CitizenTransportOrders {
         return next;
     }
 
+    /** Exact source assignment with no accepted native publication in flight.
+     * This is not proof of empty cargo or absence of historical journals. */
+    public synchronized boolean unstartedSource(Ticket ticket) {
+        return ticket != null && held(ticket, Phase.TO_SOURCE);
+    }
+
     /** A single in-memory capability spanning detached preparation and native publication. */
     public static final class Publication {
         private final CitizenTransportOrders domain;

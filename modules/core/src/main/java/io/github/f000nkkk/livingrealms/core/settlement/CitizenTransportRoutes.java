@@ -52,11 +52,17 @@ public final class CitizenTransportRoutes implements AutoCloseable {
         this.orders = requireNonNull(orders);
     }
 
+    /** Cheap admission check; the exact ticket and berth are checked again by admit. */
+    public boolean hasRoom(UUID worker) {
+        checkOwner();
+        return !closed && routes.size() < CAPACITY && !routes.containsKey(requireNonNull(worker));
+    }
+
     public boolean admit(CitizenTransportOrders.Ticket ticket, BlockPoint goal, Host host) {
         checkOwner();
         requireNonNull(goal);
         requireNonNull(host);
-        if (closed || !current(ticket) || routes.size() >= CAPACITY || routes.containsKey(ticket.worker())) {
+        if (!current(ticket) || !hasRoom(ticket.worker())) {
             return false;
         }
         var barrel = ticket.phase() == CitizenTransportOrders.Phase.TO_SOURCE

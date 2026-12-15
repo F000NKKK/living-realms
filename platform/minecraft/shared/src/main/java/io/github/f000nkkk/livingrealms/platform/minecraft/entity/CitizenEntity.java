@@ -129,6 +129,15 @@ public final class CitizenEntity extends PathfinderMob {
                 && pockets.reserveTransport(getUUID(), ticket.order().id(), sample, ticket.order().units());
     }
 
+    /** Same-turn rollback only, before route execution or journal admission. */
+    public boolean releaseUnpublishedTransport(
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
+            ItemStack sample) {
+        return transportTicket(ticket, sample) && orders.unstartedSource(ticket)
+                && pockets.releaseUnpublishedTransport(getUUID(), ticket.order().id());
+    }
+
     /** Owner-confined native plan paired with one detached journal attempt. */
     public static final class PreparedTransport {
         private final CitizenEntity worker;

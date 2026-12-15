@@ -488,7 +488,9 @@ final class CitizenPocketInventoryTest {
                 journal, selected, registries,
                 ignored -> io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.UNSUPPORTED));
         var foreign = roundTrip(pockets);
-        assertTrue(foreign.reserveTransport(SECOND, order.id(), sample, 1));
+        assertFalse(foreign.reserveTransport(SECOND, order.id(), sample, 1));
+        // Inject a conflicting historical claim through the raw cell fixture.
+        assertTrue(foreign.reserve(SECOND, order.id(), List.of(0)));
         writePocketArchive(file, version, foreign, registries);
         assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, sync).isEmpty());
         writePocketArchive(file, version, pockets, registries);
@@ -523,6 +525,34 @@ final class CitizenPocketInventoryTest {
         assertTrue(pockets.claim(FIRST, 0).isPresent());
         assertEquals(7, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
         assertEquals(7, released.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+    }
+
+    @Test
+    void unpublishedReservationRollbackRequiresGlobalEmptyCustody() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 201);
+        var other = new UUID(0, 202);
+        var sample = new ItemStack(Items.WHEAT);
+        assertTrue(pockets.reserveTransport(FIRST, order, sample, 65));
+        assertFalse(pockets.reserveTransport(SECOND, order, sample, 1));
+        assertTrue(pockets.reserveTransport(FIRST, other, sample, 1));
+        assertFalse(pockets.releaseUnpublishedTransport(SECOND, order));
+        assertTrue(pockets.hasClaim(order));
+        assertTrue(pockets.releaseUnpublishedTransport(FIRST, order));
+        assertTrue(pockets.releaseUnpublishedTransport(FIRST, order));
+        assertFalse(pockets.hasClaim(order));
+        assertTrue(pockets.hasClaim(other));
+
+        assertTrue(pockets.reserveTransport(FIRST, order, sample, 65));
+        assertTrue(pockets.reserve(SECOND, order, List.of(0)));
+        assertFalse(pockets.releaseUnpublishedTransport(FIRST, order));
+        assertTrue(pockets.hasClaim(order));
+        assertEquals(1, pockets.release(SECOND, order));
+        var load = pockets.transportLoad(FIRST, order, sample, 65).orElseThrow();
+        assertTrue(pockets.replaceClaimed(FIRST, order, load));
+        assertFalse(pockets.releaseUnpublishedTransport(FIRST, order));
+        assertTrue(pockets.hasClaim(order));
+        assertEquals(65, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
     }
 
     @Test

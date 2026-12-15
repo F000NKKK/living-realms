@@ -250,7 +250,8 @@ final class CitizenPocketInventory extends SavedData {
     /** Hold exactly enough empty main slots for a homogeneous cargo. No inventory debit here. */
     boolean reserveTransport(UUID resident, UUID order, ItemStack sample, int units) {
         requireNonNull(order);
-        if (units <= 0 || units > transportRoom(resident, sample) || workClaim(resident).equals(order)) return false;
+        if (units <= 0 || units > transportRoom(resident, sample)
+                || workClaim(resident).equals(order) || hasClaim(order)) return false;
         var inventory = admit(resident);
         if (inventory == null) return false;
         var indexes = new ArrayList<Integer>();
@@ -263,6 +264,18 @@ final class CitizenPocketInventory extends SavedData {
             }
         }
         return remaining == 0 && reserve(resident, order, indexes);
+    }
+
+    /**
+     * Rollback of a freshly made, unpublished reservation on the same owner turn.
+     * Caller independently proves no transfer attempt began. No occupied or
+     * foreign claims can be cleared; an already absent reservation is harmless.
+     */
+    boolean releaseUnpublishedTransport(UUID resident, UUID order) {
+        requireNonNull(resident);
+        requireNonNull(order);
+        if (!exclusiveTransportClaim(resident, order) || workClaim(resident).equals(order)) return false;
+        return !hasClaim(order) || (releaseEmptyTransport(resident, order) && !hasClaim(order));
     }
 
     /** Detached exact load plan; caller must coordinate with an authenticated native stock transaction. */
