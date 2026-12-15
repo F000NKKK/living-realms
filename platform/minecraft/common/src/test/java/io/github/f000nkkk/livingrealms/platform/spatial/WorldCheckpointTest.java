@@ -434,6 +434,12 @@ final class WorldCheckpointTest {
             assertFalse(Files.exists(knowledgePath));
             checkpoint.finish();
             try (var restored = settlements(settlementPath, new MemoryBudget(SettlementRegistry.memoryBytes(2)))) {
+                assertTrue(restored.find(ID).isSomeAnd(first::equals));
+                assertTrue(restored.find(SECOND_SETTLEMENT).isSomeAnd(second::equals));
+                assertTrue(restored.find(OWNER).isNone());
+                assertTrue(restored.polityOf(ID).isSomeAnd(ID::equals));
+                assertTrue(restored.polityOf(SECOND_SETTLEMENT).isSomeAnd(ID::equals));
+                assertTrue(restored.polityOf(OWNER).isNone());
                 assertTrue(restored.at(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
                 assertTrue(restored.at(WORLD, new BlockPoint(144, 64, 0)).isSomeAnd(second::equals));
                 assertTrue(restored.markerAt(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
