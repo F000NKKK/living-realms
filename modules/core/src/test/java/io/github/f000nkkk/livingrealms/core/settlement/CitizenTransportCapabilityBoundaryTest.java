@@ -74,4 +74,65 @@ final class CitizenTransportCapabilityBoundaryTest {
         assertTrue(orders.recoverConfirmedPickup(held, selection).isPresent());
         assertEquals(CitizenTransportOrders.Phase.CARRYING, orders.current(order.id()).orElseThrow().phase());
     }
+
+    @Test
+    void exactReleaseAndDurableCleanupRejectForeignIdentityAndReceipt(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws java.io.IOException {
+        var orders = new CitizenTransportOrders();
+        var order = order(1);
+        var worker = id(3);
+        assertTrue(orders.submit(order));
+        var source = orders.assign(order.id(), worker, 1, 1, 1).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.execute(source, CitizenTransportOrders.Transfer.PICKUP,
+                        () -> CitizenTransportOrders.NativeOutcome.APPLIED).orElseThrow());
+        var carrying = orders.current(order.id()).orElseThrow();
+        var publication = orders.holdPublication(carrying, CitizenTransportOrders.Transfer.DEPOSIT).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.executeRetainingDelivery(publication,
+                        () -> CitizenTransportOrders.NativeOutcome.APPLIED).orElseThrow());
+        var delivered = orders.current(order.id()).orElseThrow();
+        var selected = new CitizenTransportJournal.Selection(order, worker, CitizenTransportOrders.Transfer.DEPOSIT);
+        assertTrue(orders.confirmReleasedDeposit(delivered, new CitizenTransportJournal.Selection(
+                order(2), worker, CitizenTransportOrders.Transfer.DEPOSIT)).isEmpty());
+        assertTrue(orders.confirmReleasedDeposit(delivered, new CitizenTransportJournal.Selection(
+                order, id(4), CitizenTransportOrders.Transfer.DEPOSIT)).isEmpty());
+        var released = orders.confirmReleasedDeposit(delivered, selected).orElseThrow();
+        var foreign = CitizenTransportJournal.cleanReleased(root,
+                new CitizenTransportOrders.SavedOrder(order(2), worker, CitizenTransportOrders.Phase.RELEASE_CONFIRMED),
+                ignored -> io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.FORCED);
+        assertFalse(orders.retireReleased(released, foreign));
+        assertTrue(orders.ownsWorker(worker));
+        assertSame(released, orders.nextReleasedCandidate().orElseThrow());
+        var receipt = CitizenTransportJournal.cleanReleased(root,
+                new CitizenTransportOrders.SavedOrder(order, worker, CitizenTransportOrders.Phase.RELEASE_CONFIRMED),
+                ignored -> io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.FORCED);
+        assertFalse(orders.retireReleased(delivered, receipt));
+        assertTrue(orders.retireReleased(released, receipt));
+        assertFalse(orders.ownsWorker(worker));
+        assertTrue(orders.current(order.id()).isEmpty());
+        assertTrue(orders.nextReleasedCandidate().isEmpty());
+        assertFalse(orders.retireReleased(released, receipt));
+    }
+
+    @Test
+    void coldUnstartedRequeueRetainsExactIdentityAndRequiresFreshAdmission() {
+        var order = order(1);
+        var saved = new CitizenTransportOrders.SavedOrder(order, id(3), CitizenTransportOrders.Phase.TO_SOURCE);
+        var restored = CitizenTransportOrders.restoreReconciled(CitizenTransportOrders.DEFAULT_LIMITS,
+                java.util.List.of(saved)).orElseThrow();
+        var cold = restored.nextUnstartedCandidate().orElseThrow();
+        assertTrue(restored.unstartedRecoveryReady(cold));
+        assertTrue(restored.ownsWorker(id(3)));
+        assertTrue(restored.requeueUnstarted(cold));
+        assertFalse(restored.ownsWorker(id(3)));
+        assertFalse(restored.requeueUnstarted(cold));
+        assertFalse(restored.unstartedRecoveryReady(cold));
+        assertTrue(restored.nextUnstartedCandidate().isEmpty());
+        var queued = restored.current(order.id()).orElseThrow();
+        assertEquals(CitizenTransportOrders.Phase.QUEUED, queued.phase());
+        assertFalse(restored.unstartedRecoveryReady(queued));
+        assertTrue(restored.assign(queued, id(4), 1, 1, 1).isPresent());
+        assertTrue(restored.ownsWorker(id(4)));
+    }
 }

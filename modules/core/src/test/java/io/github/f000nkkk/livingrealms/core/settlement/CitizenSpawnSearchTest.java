@@ -215,4 +215,18 @@ final class CitizenSpawnSearchTest {
         assertThrows(NullPointerException.class, () -> CitizenSpawnSearch.find(TERRITORY, ANCHOR, null));
         assertThrows(NullPointerException.class, () -> CitizenSpawnSearch.find(TERRITORY, ANCHOR, point -> null));
     }
+
+    @Test
+    void completeLocalFoundingSurveyNeverEntersExtendedSearch() {
+        var seen = new ArrayList<BlockPoint>();
+        var report = CitizenSpawnSearch.surveyFounding(TERRITORY, ANCHOR, 4, feet -> {
+            assertTrue(CitizenSpawnSearch.withinRecovery(ANCHOR, feet));
+            seen.add(feet);
+            return CANDIDATE;
+        }).ok().toOptional().orElseThrow();
+        assertEquals(4, seen.size());
+        assertEquals(seen, report.candidates());
+        assertEquals(4, report.candidates().stream().distinct().count());
+        assertFalse(report.incomplete());
+    }
 }

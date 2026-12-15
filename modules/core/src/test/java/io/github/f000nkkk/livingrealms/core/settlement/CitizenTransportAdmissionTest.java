@@ -201,4 +201,32 @@ final class CitizenTransportAdmissionTest {
         assertEquals(0, f.releases);
         assertTrue(f.orders.pending().isEmpty());
     }
+
+    @Test
+    void staleAssignmentDuringFinalEmptyCustodyCheckCannotRequeue() {
+        var f = new Fixture();
+        f.refuseRoute = true;
+        var host = new CitizenTransportAdmission.Host() {
+            @Override public boolean ready() { return f.ready(); }
+            @Override public boolean reserve(CitizenTransportOrders.Ticket ticket) { return f.reserve(ticket); }
+            @Override public boolean admitRoute(CitizenTransportOrders.Ticket ticket) { return f.admitRoute(ticket); }
+            @Override public boolean releaseUnpublished(CitizenTransportOrders.Ticket ticket) {
+                return f.releaseUnpublished(ticket);
+            }
+            @Override public boolean unclaimed() {
+                if (f.releases != 0) {
+                    var current = f.orders.current(f.order.id()).orElseThrow();
+                    assertTrue(f.orders.uncertain(current));
+                }
+                return f.unclaimed();
+            }
+        };
+        var result = CitizenTransportAdmission.admit(f.orders, f.proposal, host);
+        assertEquals(CitizenTransportAdmission.Status.CUSTODY_HELD, result.status());
+        assertEquals(CitizenTransportOrders.Phase.UNCERTAIN, result.ticket().orElseThrow().phase());
+        assertFalse(f.claimed);
+        assertTrue(f.orders.ownsWorker(f.proposal.worker()));
+        assertEquals(1, f.releases);
+        assertTrue(f.orders.pending().isEmpty());
+    }
 }

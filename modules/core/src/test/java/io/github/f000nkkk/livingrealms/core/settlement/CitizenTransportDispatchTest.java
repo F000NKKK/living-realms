@@ -206,4 +206,20 @@ final class CitizenTransportDispatchTest {
         assertTrue(orders.ownsWorker(WORKER));
         assertEquals(0, memory.reservedBytes());
     }
+
+    @Test
+    void horizontallyAdjacentBerthStillRequiresVerticalReach() {
+        var orders = domain();
+        var queued = orders.nextDispatchCandidate().orElseThrow();
+        var adult = worker(HOME, -25L * CitizenLifeProfile.DAYS_PER_YEAR);
+        var bounds = new Cuboid(new BlockPoint(-8, 60, -8), new BlockPoint(8, 70, 8));
+        var memory = new MemoryBudget(0);
+        CitizenPathSearch.Reader unused = (from, to) -> fail("Invalid vertical berth must not read terrain");
+        assertTrue(CitizenTransportDispatch.inspect(orders, queued, bounds, adult, 0, false,
+                new BlockPoint(-1, 66, 0), DESTINATION_BERTH, CAPACITY, memory, unused, unused)
+                .isErrAnd(CitizenTransportDispatch.Failure.INVALID_BERTH::equals));
+        assertSame(queued, orders.current(queued.order().id()).orElseThrow());
+        assertFalse(orders.ownsWorker(WORKER));
+        assertEquals(0, memory.reservedBytes());
+    }
 }
