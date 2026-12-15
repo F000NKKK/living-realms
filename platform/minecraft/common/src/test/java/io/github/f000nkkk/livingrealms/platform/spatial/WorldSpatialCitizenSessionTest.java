@@ -1331,12 +1331,17 @@ final class WorldSpatialCitizenSessionTest {
                     assertEquals(List.of(MOTHER, FATHER), session.positionedCitizens(HOME).stream()
                             .map(row -> row.identity().citizen()).toList());
                     assertEquals(List.of(), session.positionedCitizens(new UUID(9, 9)));
+                    assertTrue(session.transportCandidate(0, 3).isEmpty());
                     var batch = session.projectionBatch(-1, 2);
                     assertEquals(1, batch.nextIndex());
                     assertEquals(List.of(third, MOTHER), batch.candidates().stream()
                             .map(candidate -> candidate.state().identity().citizen()).toList());
                     assertFalse(batch.candidates().getFirst().matchesLocation(WORLD, west));
                     var candidate = batch.candidates().getLast();
+                    assertEquals(candidate, session.transportCandidate(0, 3).orElseThrow());
+                    assertTrue(session.transportCandidate(-1, 3).isEmpty());
+                    assertTrue(session.transportCandidate(3, 3).isEmpty());
+                    assertTrue(session.transportCandidate(0, 2).isEmpty());
                     assertTrue(candidate.matchesLocation(WORLD, west));
                     assertFalse(candidate.matchesLocation(nether, west));
                     assertFalse(candidate.matchesLocation(WORLD, east));
@@ -1686,8 +1691,12 @@ final class WorldSpatialCitizenSessionTest {
                     assertTrue(session.checkpoint());
                     assertEquals(0, session.occupancyReservedBytes());
                     session.releaseOccupancyIndex();
+                    assertFalse(session.transportCellFree(HOME, MOTHER, west));
+                    assertEquals(0, session.occupancyReservedBytes());
                     try (var pressure = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
                         pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
+                        assertFalse(session.prepareTransportOccupancy());
+                        assertFalse(session.transportCellFree(HOME, third, south));
                         assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
                                 session.step(MOTHER, WORLD, west, east, 8).err().toOptional().orElseThrow());
                         assertEquals(0, session.occupancyReservedBytes());
@@ -1705,6 +1714,12 @@ final class WorldSpatialCitizenSessionTest {
                     }
                     assertTrue(session.checkpoint());
                     long before = budget.reservedBytes();
+                    assertTrue(session.prepareTransportOccupancy());
+                    long withOccupancy = budget.reservedBytes();
+                    assertTrue(session.transportCellFree(HOME, MOTHER, east));
+                    assertFalse(session.transportCellFree(HOME, FATHER, east));
+                    assertTrue(session.transportCellFree(HOME, third, west));
+                    assertEquals(withOccupancy, budget.reservedBytes());
                     assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
                             session.step(MOTHER, WORLD, east, south, 8).err().toOptional().orElseThrow());
                     long cache = session.occupancyReservedBytes();
