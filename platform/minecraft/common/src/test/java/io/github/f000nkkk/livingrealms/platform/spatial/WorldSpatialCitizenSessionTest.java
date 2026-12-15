@@ -352,6 +352,53 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void familyPlanningStopsAfterReservingTheLastWorldSlotAndDeliverySurvivesReload() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("last-family-slot-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                CitizenBirthEvent event;
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(1))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    for (int i = 0; i < 3; i++) assertTrue(session.admit(new UUID(5, i), HOME).isOk());
+                    assertEquals(1, session.availableAdmissionSlots());
+                    int[] checks = {0};
+                    var report = session.planFamilies(42, 16, (mother, father) -> {
+                        checks[0]++;
+                        return true;
+                    }, id -> {
+                        assertEquals(HOME, id);
+                        return true;
+                    });
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(1, 1), report);
+                    assertEquals(1, checks[0]);
+                    assertEquals(7, session.count());
+                    assertEquals(1, session.pendingBirths());
+                    assertEquals(0, session.availableAdmissionSlots());
+                    assertTrue(session.checkpoint());
+                    event = CitizenSpatialArchive.load(file).births().getFirst();
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(0, 0),
+                            session.planFamilies(42, 16, (a, b) -> fail("Full world"), id -> fail("Full world")));
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(1))) {
+                    assertEquals(0, session.availableAdmissionSlots());
+                    assertEquals(1, session.advanceDemography(42, event.dueDay(), 1, id -> true).completed());
+                    assertEquals(8, session.count());
+                    assertEquals(0, session.pendingBirths());
+                    assertEquals(0, session.availableAdmissionSlots());
+                    assertTrue(session.residentIds(HOME).contains(event.id()));
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void validatesTerrainScaffoldAndRecoveryBeforeChangingPosition() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

@@ -178,6 +178,44 @@ final class CitizenTravelPlanningTest {
     }
 
     @Test
+    void unsupportedGeometryFallsBackEvenWhileOtherResidentsOwnBothSlots() throws Exception {
+        var queue = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        var wide = new Cuboid(point(-20, 60), point(20, 68));
+        try (var planning = new CitizenTravelPlanning(queue::add, () -> 0L)) {
+            try {
+                assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+                assertTrue(planning.pulse(SECOND, task, TERRITORY, memory, p -> true).waiting());
+                assertEquals(2, queue.size());
+                long reserved = memory.reservedBytes();
+                var outside = CitizenRouteTask.start(point(0, 64), point(5, 64));
+                var beyondWindow = CitizenRouteTask.start(point(0, 64), point(9, 64));
+                var low = CitizenRouteTask.start(point(0, 60), point(1, 60));
+                var high = CitizenRouteTask.start(point(0, 68), point(1, 68));
+                for (var invalid : java.util.List.of(outside, beyondWindow, low, high)) {
+                    var territory = invalid == outside ? TERRITORY : wide;
+                    var result = planning.pulse(THIRD, invalid, territory, memory,
+                            p -> fail("Unsupported geometry must not read terrain"));
+                    assertFalse(result.waiting());
+                    assertTrue(result.witness().isEmpty());
+                    assertEquals(reserved, memory.reservedBytes());
+                    assertEquals(2, queue.size());
+                }
+                assertTrue(planning.pulse(THIRD, task, TERRITORY, memory,
+                        p -> fail("A valid third plan must wait for a slot")).waiting());
+            } finally {
+                while (!queue.isEmpty()) Thread.ofVirtual().start(queue.remove()).join();
+            }
+            assertEquals(task.goal(), planning.pulse(FIRST, task, TERRITORY, memory,
+                    p -> fail("Do not reread completed terrain")).witness().getLast());
+            assertEquals(task.goal(), planning.pulse(SECOND, task, TERRITORY, memory,
+                    p -> fail("Do not reread completed terrain")).witness().getLast());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void blockedWalkGoalFallsBackWithoutOccupyingAnotherResidentsWorkerSlot() {
         var launches = new java.util.concurrent.atomic.AtomicInteger();
         var memory = new MemoryBudget(64 * 1024);

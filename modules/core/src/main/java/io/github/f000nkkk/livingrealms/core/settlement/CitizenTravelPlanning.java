@@ -115,8 +115,12 @@ public final class CitizenTravelPlanning implements AutoCloseable {
             var goal = task.goal();
             if (start.y() != goal.y() || start.equals(goal) || !territory.contains(start)
                     || flatDistance(start, goal) > task.remaining()) return FALLBACK;
-            if (active.size() == CAPACITY) return WAIT;
             var bounds = localWindow(territory, start);
+            // Reject geometry that the detached flat solver cannot represent,
+            // even while all worker slots belong to other residents.
+            if (!bounds.contains(goal) || start.y() <= bounds.min().y()
+                    || start.y() >= bounds.max().y()) return FALLBACK;
+            if (active.size() == CAPACITY) return WAIT;
             var captured = ConstructionRetreatSnapshot.startWalk(bounds, task, memory, clock).toOptional();
             if (captured.isEmpty()) return FALLBACK;
             search = new Search(task, captured.orElseThrow(), worker);
