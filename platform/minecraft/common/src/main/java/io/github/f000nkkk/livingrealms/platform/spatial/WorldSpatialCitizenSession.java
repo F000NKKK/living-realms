@@ -811,13 +811,34 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(resourcesAvailable);
         if (budget < 0) throw new IllegalArgumentException("Invalid birth inspection budget");
         advanceClock(targetDay, budget);
-        if (demographicRows != null && active.demography().hasDueWithin(budget)) releaseDemographicSnapshot();
-        var report = active.demography().processBirths(active.pool(), settlements.registry(), seed, budget, resourcesAvailable);
-        if (report.completed() != 0) {
-            releaseProjectionOrder();
-            releaseDemographicSnapshot();
+        return runBirthPass(budget, () -> active.demography().processBirths(
+                active.pool(), settlements.registry(), seed, budget, resourcesAvailable));
+    }
+
+    /**
+     * A resource observer may read derived views during a birth pass, and
+     * an exception may leave earlier births/cancellations committed. Retire
+     * views at the mutation boundary even if no final report is returned.
+     * Future-only inspections keep their caches and do not scan membership.
+     */
+    private CitizenBirthQueue.Report runBirthPass(int inspectionBudget,
+            java.util.function.Supplier<CitizenBirthQueue.Report> process) {
+        if (!active.demography().hasDueWithin(inspectionBudget)) return process.get();
+        int residents = count();
+        int pending = pendingBirths();
+        releaseDemographicSnapshot();
+        try {
+            return process.get();
+        } finally {
+            if (count() != residents) {
+                releaseProjectionOrder();
+                releaseDemographicSnapshot();
+            } else if (pendingBirths() != pending) {
+                // A cancellation changes household reservations, not resident
+                // profiles or the age index. Never keep pre-cancellation facts.
+                cachedFamilyFacts = null;
+            }
         }
-        return report;
     }
 
     private void advanceClock(long targetDay, int budget) {
@@ -1380,18 +1401,13 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         advanceClock(targetDay, eventBudget);
         var deliveryResidents = populationBySettlement();
         var deliveryReservations = pendingBySettlement();
-        if (demographicRows != null && active.demography().hasDueWithin(eventBudget)) releaseDemographicSnapshot();
-        var deliveries = active.demography().processBirthsWithSupply(active.pool(), settlements.registry(),
-                seed, eventBudget, settlement -> {
+        var deliveries = runBirthPass(eventBudget, () -> active.demography().processBirthsWithSupply(
+                active.pool(), settlements.registry(), seed, eventBudget, settlement -> {
                     var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
                     return new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
                             observation.beds(), deliveryResidents.getOrDefault(settlement, 0),
                             deliveryReservations.getOrDefault(settlement, 0));
-                });
-        if (deliveries.completed() != 0) {
-            releaseProjectionOrder();
-            releaseDemographicSnapshot();
-        }
+                }));
         if (pairBudget == 0) return new DemographyReport(deliveries, new PairingReport(0, 0));
         // Reuse phase snapshots when delivery left them unchanged.
         var residents = deliveries.completed() == 0 ? deliveryResidents : populationBySettlement();

@@ -53,6 +53,18 @@ final class SingleFlightTest {
     }
 
     @Test
+    void requiredAdmissionCannotSilentlyLoseTheOperationOrReplacePendingWork() {
+        var flight = new SingleFlight<Integer>();
+        flight.submitRequired(() -> 7);
+        // Even a completed result occupies the slot until the owner observes it.
+        assertThrows(IllegalStateException.class, () -> flight.submitRequired(() -> fail("Must not execute")));
+        assertTrue(flight.await().isSomeAnd(value -> value == 7));
+        flight.submitRequired(() -> 13);
+        assertTrue(flight.await().isSomeAnd(value -> value == 13));
+        assertFalse(flight.isOccupied());
+    }
+
+    @Test
     void pollConsumesCompletedOutcomeAndExceptionalCompletionFreesSlot() throws Exception {
         var flight = new SingleFlight<Integer>();
         assertTrue(flight.submit(() -> 11));

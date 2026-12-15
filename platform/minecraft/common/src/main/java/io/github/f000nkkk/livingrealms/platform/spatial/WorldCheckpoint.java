@@ -219,9 +219,11 @@ public final class WorldCheckpoint {
             }
             var work = new Work(zoneSnapshot, sampleSnapshot, settlementSnapshot,
                     spatialSnapshot, path, directorySync);
-            // Owner-confined SingleFlight was empty above; no other admission can intervene.
-            transferred = flight.submit(work::write);
-            if (transferred) spatialInFlight = spatialSnapshot;
+            // A refused exclusive admission is not a successful checkpoint.
+            // Keep the existing finally rollback if submission throws.
+            flight.submitRequired(work::write);
+            transferred = true;
+            spatialInFlight = spatialSnapshot;
             return IDLE;
         } finally {
             if (!transferred) {

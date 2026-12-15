@@ -47,6 +47,14 @@ public final class SingleFlight<T> {
         return true;
     }
 
+    /** Submit after exclusive owner-side admission. An occupied slot is a
+     * caller invariant violation, not a successfully accepted operation. */
+    public void submitRequired(Supplier<T> operation) {
+        if (!submit(operation)) {
+            throw new IllegalStateException("Single-flight operation already admitted");
+        }
+    }
+
     /** Includes completed but not yet observed work. */
     public boolean isOccupied() {
         checkOwner();

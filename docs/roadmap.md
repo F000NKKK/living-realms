@@ -72,3 +72,7 @@ The active branch is P1d in the canonical TODO: four-founder demographic lifecyc
 ### Citizen visual assets
 
 The first physical crew uses original Living Realms citizen models, skins and animations (or assets with explicit redistribution and modification permission). MineColonies is a visual reference only: its code is GPLv3 and its art assets are separately All Rights Reserved. No copied models, textures or skins enter the repository or release without explicit permission and documented provenance. Use a shared modular citizen model with independently replaceable profession clothing and skins, while keeping logical ECS citizens independent of physical Minecraft entities. First prove a small persistent crew working on an approved road; scale with virtual citizens and measured LOD in later phases.
+
+### Checkpoint and derived-state recovery
+
+Derived citizen indexes remain disposable: birth processing retires population-dependent views after committed membership changes even when a later resource observation throws, and cancellations invalidate household facts without discarding unchanged age profiles. A world checkpoint requires exclusive worker admission; it cannot report a refused submission as a successful save.

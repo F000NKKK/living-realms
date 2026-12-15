@@ -2284,6 +2284,10 @@ final class WorldSpatialCitizenSessionTest {
                             })));
                     assertEquals(5, session.count());
                     assertEquals(1, session.pendingBirths());
+                    // The exception must release both derived reservations
+                    // immediately, before any consumer requests a fresh view.
+                    assertEquals(0, session.projectionOrderReservedBytes());
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
                     assertEquals(1, session.agePopulationBySettlement().get(HOME).infants());
                     assertTrue(session.transportCandidate(0, oldCount).isEmpty());
                     var fresh = session.projectionBatch(0, 8).candidates();
