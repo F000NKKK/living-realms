@@ -337,4 +337,12 @@ final class StarterWoodSearchTest {
         assertFalse(candidates.contains(new BlockPoint(2, 0, 0)));
         assertEquals(candidates.size(), new java.util.HashSet<>(candidates).size());
     }
+
+    @Test
+    void pickupStancesNeverPrioritizeAnOutOfReachCurrentPosition() {
+        var far = new BlockPoint(100, 0, 100);
+        var candidates = StarterWoodSearch.pickupStances(far, .5, 0, .5, 1);
+        assertFalse(candidates.contains(far));
+        assertEquals(new BlockPoint(0, 0, 0), candidates.getFirst());
+    }
 }

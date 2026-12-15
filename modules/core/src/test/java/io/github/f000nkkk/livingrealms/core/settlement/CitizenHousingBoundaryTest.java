@@ -115,6 +115,8 @@ final class CitizenHousingBoundaryTest {
         int radius = CitizenPathSearch.HORIZONTAL_RADIUS;
         assertTrue(CitizenStudyTravel.goals(area, p(1, 64, radius + 5), teacher).isEmpty());
         assertTrue(CitizenStudyTravel.rendezvousAnchors(area, p(-1, 64, 0), p(-1, 64, 0)).isEmpty());
+        assertTrue(CitizenStudyTravel.rendezvousAnchors(area, p(1, 64, 1), p(-1, 64, 0)).isEmpty());
+        assertTrue(CitizenStudyTravel.rendezvousAnchors(area, p(-1, 64, 0), p(1, 64, 1)).isEmpty());
         assertFalse(CitizenStudyTravel.seatsOverlap(p(1, 64, 1), p(1, 64, 2)));
         assertFalse(CitizenStudyTravel.seatsOverlap(p(1, 64, 1), p(1, 66, 1)));
         assertTrue(CitizenStudyTravel.seatsOverlap(p(1, 64, 1), p(1, 65, 1)));
@@ -123,12 +125,23 @@ final class CitizenHousingBoundaryTest {
     @Test
     void idleAndGroupLessonRefusalsPreserveLiveReservations() {
         var budget = new MemoryBudget(8192);
-        var idle = new CitizenIdleSchedule<String>(budget, 1);
+        var idle = new CitizenIdleSchedule<String>(budget, 2);
         assertFalse(idle.offer(A, -1, "invalid"));
         assertTrue(idle.offer(A, 5, "rest"));
-        assertFalse(idle.offer(B, 5, "full"));
+        assertFalse(idle.offer(A, 5, "duplicate"));
+        assertTrue(idle.offer(B, 5, "other"));
+        assertFalse(idle.offer(C, 5, "full"));
         idle.clear();
         assertEquals(0, budget.reservedBytes());
+
+        var denied = new CitizenLessonSchedule<Object>(new MemoryBudget(0), 2, 2);
+        var refused = new CitizenLessonSchedule.Lesson<>(HOME, A, B, 10, new Object());
+        assertTrue(denied.hasCapacity(HOME));
+        assertFalse(denied.hasRoom(HOME));
+        assertFalse(denied.admit(refused));
+        assertFalse(denied.busy(A));
+        assertFalse(denied.busy(B));
+        assertEquals(2, denied.remaining());
 
         var lessons = new CitizenLessonSchedule<Object>(budget, 4, 4);
         var payload = new Object();

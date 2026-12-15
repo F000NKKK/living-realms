@@ -108,7 +108,8 @@ public final class CitizenLessonSchedule<T> {
     }
 
     private boolean retain(Lesson<T> lesson) {
-        if (!hasRoom(lesson.settlement())) return false;
+        // Capacity and the actual atomic reservation are authoritative; hasRoom is a hint.
+        if (!hasCapacity(lesson.settlement())) return false;
         var reserved = budget.reserve(RETAINED_BYTES);
         if (reserved.isErr()) return false;
         var memory = reserved.ok().toOptional().orElseThrow();
@@ -143,7 +144,8 @@ public final class CitizenLessonSchedule<T> {
     private void release(Entry<T> entry) {
         var lesson = entry.lesson();
         participants.compute(lesson.mentor(), (id, count) -> count == 1 ? null : count - 1);
-        participants.compute(lesson.learner(), (id, count) -> count == 1 ? null : count - 1);
+        // A learner is exclusive in both ordinary and group admission.
+        participants.remove(lesson.learner());
         settlements.compute(lesson.settlement(), (id, count) -> count == 1 ? null : count - 1);
         entry.reservation().close();
     }
