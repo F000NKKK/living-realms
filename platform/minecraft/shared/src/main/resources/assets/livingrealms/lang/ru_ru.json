@@ -526,7 +526,7 @@
   "message.livingrealms.realm.settlement_shelter_stock_stale": "Выделение изменилось. Выделите нужную бочку и заново откройте меню.",
   "message.livingrealms.realm.settlement_shelter_stock_unavailable": "Не удалось сохранить назначение склада стройки.",
   "message.livingrealms.realm.settlement_shelter_supply_quarry_invalid": "Выделите небольшой карьер вне стройки, в том же чанке, что и строительная бочка.",
-  "message.livingrealms.realm.settlement_shelter_supply_quarry_set": "Карьер назначен. При нехватке материалов свободный житель пойдёт добывать подходящий камень.",
+  "message.livingrealms.realm.settlement_shelter_supply_quarry_set": "Карьер сохранён для этой строительной бочки. Свободные жители будут добывать камень при нехватке материалов на подходящих утверждённых стройках.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_blocked": "Нет прохода к входу и обратно в обход пятна застройки.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_ready": "Поселенец может дойти до входа и вернуться: шагов туда — %s, обратно — %s. Этапы стройки ещё не проверены.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_worker": "Рядом со входом нет свободного взрослого поселенца, для которого можно проверить маршрут.",

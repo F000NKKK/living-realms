@@ -24,14 +24,19 @@ final class StarterSupplyQuarry {
         count = (int) area.volume();
     }
 
+    Cuboid area() { return area; }
+
+    static boolean validSource(Cuboid area, BlockPoint stock) {
+        return area.fitsVolume(MAX_CELLS) && MinecraftStarterWorkshop.sameChunk(area.min(), stock)
+                && MinecraftStarterWorkshop.sameChunk(area.max(), stock) && !touchesColumn(area, stock);
+    }
+
     static boolean allows(Cuboid area, Cuboid territory, Cuboid house, BlockPoint stock, BlockPoint marker,
             BlockPoint refuge) {
-        return area.fitsVolume(MAX_CELLS) && territory.contains(area.min()) && territory.contains(area.max())
-                && MinecraftStarterWorkshop.sameChunk(area.min(), stock)
-                && MinecraftStarterWorkshop.sameChunk(area.max(), stock)
+        return validSource(area, stock) && territory.contains(area.min()) && territory.contains(area.max())
                 && (area.max().x() < house.min().x() || area.min().x() > house.max().x()
                         || area.max().z() < house.min().z() || area.min().z() > house.max().z())
-                && !touchesColumn(area, stock) && !touchesColumn(area, marker) && !touchesColumn(area, refuge);
+                && !touchesColumn(area, marker) && !touchesColumn(area, refuge);
     }
 
     static boolean touchesColumn(Cuboid area, BlockPoint point) {

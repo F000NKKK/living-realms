@@ -6,12 +6,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import net.minecraft.core.BlockPos;
@@ -32,13 +34,28 @@ final class MinecraftConstructionStocks extends SavedData {
     private static final int CAPACITY = 256; // Shared settlement registry bound.
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "construction_stocks");
 
-    record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos position) {}
+    record Quarry(BlockPos min, BlockPos max) {
+        Cuboid bounds() { return new Cuboid(point(min), point(max)); }
+
+        boolean valid(BlockPoint stock) {
+            return min.getX() <= max.getX() && min.getY() <= max.getY() && min.getZ() <= max.getZ()
+                    && StarterSupplyQuarry.validSource(bounds(), stock);
+        }
+    }
+
+    private static final Codec<Quarry> QUARRY = RecordCodecBuilder.create(instance -> instance.group(
+            BlockPos.CODEC.fieldOf("min").forGetter(Quarry::min),
+            BlockPos.CODEC.fieldOf("max").forGetter(Quarry::max)
+    ).apply(instance, Quarry::new));
+
+    record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos position, Optional<Quarry> quarry) {}
 
     private static final Codec<Entry> ENTRY = RecordCodecBuilder.create(instance -> instance.group(
             UUIDUtil.CODEC.fieldOf("settlement").forGetter(Entry::settlement),
             UUIDUtil.CODEC.fieldOf("founder").forGetter(Entry::founder),
             Identifier.CODEC.fieldOf("dimension").forGetter(Entry::dimension),
-            BlockPos.CODEC.fieldOf("position").forGetter(Entry::position)
+            BlockPos.CODEC.fieldOf("position").forGetter(Entry::position),
+            QUARRY.optionalFieldOf("quarry").forGetter(Entry::quarry)
     ).apply(instance, Entry::new));
 
     static final Codec<MinecraftConstructionStocks> CODEC = ENTRY.listOf(0, CAPACITY)
@@ -53,8 +70,9 @@ final class MinecraftConstructionStocks extends SavedData {
     private static DataResult<MinecraftConstructionStocks> decode(List<Entry> saved) {
         var stocks = new MinecraftConstructionStocks();
         for (var entry : saved) {
-            if (stocks.entries.putIfAbsent(entry.settlement(), entry) != null) {
-                return DataResult.error(() -> "Duplicate construction stock settlement");
+            if (entry.quarry().filter(quarry -> !quarry.valid(point(entry.position()))).isPresent()
+                    || stocks.entries.putIfAbsent(entry.settlement(), entry) != null) {
+                return DataResult.error(() -> "Invalid quarry or duplicate construction stock settlement");
             }
         }
         return DataResult.success(stocks);
@@ -72,20 +90,46 @@ final class MinecraftConstructionStocks extends SavedData {
         Entry entry = entries.get(settlement.id());
         if (entry == null || !entry.founder().equals(settlement.founder())
                 || !entry.dimension().toString().equals(settlement.dimension().toString())) return none();
-        var pos = entry.position();
-        var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+        var point = point(entry.position());
         return settlement.territory().contains(point) ? some(point) : none();
     }
+
+    /** Explicit designation, not a live extraction permit. Recheck the current plan at admission. */
+    Option<Cuboid> quarry(Settlement settlement) {
+        if (source(settlement).isNone()) return none();
+        var entry = entries.get(settlement.id());
+        var area = entry.quarry().filter(value -> value.valid(point(entry.position())))
+                .map(Quarry::bounds).filter(value -> settlement.territory().contains(value.min())
+                        && settlement.territory().contains(value.max())).orElse(null);
+        return area == null ? none() : some(area);
+    }
+
+    Change assignQuarry(Settlement settlement, Cuboid area) {
+        var stock = source(settlement);
+        if (!stock.isSomeAnd(point -> StarterSupplyQuarry.validSource(area, point))
+                || !settlement.territory().contains(area.min()) || !settlement.territory().contains(area.max())) {
+            return Change.REFUSED;
+        }
+        var previous = entries.get(settlement.id());
+        var quarry = new Quarry(block(area.min()), block(area.max()));
+        if (previous.quarry().filter(quarry::equals).isPresent()) return Change.SAME;
+        entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(),
+                previous.dimension(), previous.position(), Optional.of(quarry)));
+        return Change.ASSIGNED;
+    }
+
+    private static BlockPos block(BlockPoint point) { return new BlockPos(point.x(), point.y(), point.z()); }
+    private static BlockPoint point(BlockPos pos) { return new BlockPoint(pos.getX(), pos.getY(), pos.getZ()); }
 
     enum Change { ASSIGNED, SAME, REFUSED }
 
     Change assign(Settlement settlement, BlockPoint source) {
         if (!settlement.territory().contains(source)) return Change.REFUSED;
+        if (source(settlement).isSomeAnd(source::equals)) return Change.SAME;
         var dimension = Identifier.parse(settlement.dimension().toString());
-        var assignment = new Entry(settlement.id(), settlement.founder(), dimension,
-                new BlockPos(source.x(), source.y(), source.z()));
+        // A changed depot or owner invalidates the old quarry designation.
+        var assignment = new Entry(settlement.id(), settlement.founder(), dimension, block(source), Optional.empty());
         var previous = entries.get(settlement.id());
-        if (assignment.equals(previous)) return Change.SAME;
         if (previous == null && entries.size() >= CAPACITY) return Change.REFUSED;
         entries.put(settlement.id(), assignment);
         return Change.ASSIGNED;

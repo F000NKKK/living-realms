@@ -526,7 +526,7 @@
   "message.livingrealms.realm.settlement_shelter_stock_stale": "The selection changed. Reopen this menu while the intended barrel is selected.",
   "message.livingrealms.realm.settlement_shelter_stock_unavailable": "The construction stock could not be saved.",
   "message.livingrealms.realm.settlement_shelter_supply_quarry_invalid": "Select a small quarry outside construction, in the same chunk as the construction barrel.",
-  "message.livingrealms.realm.settlement_shelter_supply_quarry_set": "Quarry assigned. An available settler will gather suitable stone when it is needed.",
+  "message.livingrealms.realm.settlement_shelter_supply_quarry_set": "Quarry saved for this construction stock. Available settlers will gather suitable stone when needed by a compatible approved build.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_blocked": "No walkable way to the entrance and back outside the house footprint.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_ready": "A nearby resident can reach the entrance and return: %s steps there, %s back. Build steps are not checked yet.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_worker": "No available adult resident near the entrance to check a route.",

@@ -67,6 +67,37 @@ final class MinecraftConstructionStocksTest {
     }
 
     @Test
+    void explicitQuarrySurvivesReloadAndSameDepotButNotChangedAuthority() {
+        var stocks = new MinecraftConstructionStocks();
+        var area = new Cuboid(new BlockPoint(6, 3, 5), new BlockPoint(8, 4, 6));
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED, stocks.assignQuarry(SETTLEMENT, area));
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, stocks.assign(SETTLEMENT, BARREL));
+        assertTrue(stocks.quarry(SETTLEMENT).isNone());
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, stocks.assignQuarry(SETTLEMENT, area));
+        assertEquals(MinecraftConstructionStocks.Change.SAME, stocks.assignQuarry(SETTLEMENT, area));
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED, stocks.assignQuarry(SETTLEMENT,
+                Cuboid.between(BARREL, BARREL)));
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED, stocks.assignQuarry(SETTLEMENT,
+                new Cuboid(new BlockPoint(0, 0, 0), new BlockPoint(9, 9, 9))));
+        var saved = MinecraftConstructionStocks.CODEC.encodeStart(JsonOps.INSTANCE, stocks).getOrThrow();
+        var recovered = MinecraftConstructionStocks.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        assertEquals(area, recovered.quarry(SETTLEMENT).toOptional().orElseThrow());
+        assertEquals(MinecraftConstructionStocks.Change.SAME, recovered.assign(SETTLEMENT, BARREL));
+        assertEquals(area, recovered.quarry(SETTLEMENT).toOptional().orElseThrow());
+        var changedOwner = new Settlement(ID, new UUID(0, 3), WORLD, TERRITORY, new Revision(2));
+        var smaller = new Settlement(ID, FOUNDER, WORLD,
+                new Cuboid(TERRITORY.min(), new BlockPoint(5, 9, 9)), new Revision(2));
+        assertTrue(recovered.quarry(changedOwner).isNone());
+        assertEquals(BARREL, recovered.source(smaller).toOptional().orElseThrow());
+        assertTrue(recovered.quarry(smaller).isNone());
+        var moved = new BlockPoint(3, 5, 8);
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, recovered.assign(SETTLEMENT, moved));
+        assertTrue(recovered.quarry(SETTLEMENT).isNone());
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, recovered.assign(SETTLEMENT, BARREL));
+        assertTrue(recovered.quarry(SETTLEMENT).isNone());
+    }
+
+    @Test
     void rejectsDuplicateSavedIdentities() {
         var stocks = new MinecraftConstructionStocks();
         stocks.assign(SETTLEMENT, BARREL);

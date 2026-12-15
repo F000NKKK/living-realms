@@ -6942,6 +6942,12 @@ public final class MinecraftRealmZones {
             stopStarterBuild(held);
             return;
         }
+        // A prior explicit quarry designation may serve a later approved plan.
+        if (privateScaffoldOwner(held.player())) {
+            constructionStocks.andThen(stocks -> stocks.quarry(job.settlement()))
+                    .filter(area -> supplyQuarryAllowed(job, area))
+                    .inspect(area -> pending.quarry = new StarterSupplyQuarry(area));
+        }
         build = pending;
         setBuilderProp(held, true);
         stagedShelters.put(job.settlement().id(), held.in(BuilderPhase.BUILDING_HOME));
@@ -7020,6 +7026,9 @@ public final class MinecraftRealmZones {
         return StarterSupplyQuarry.allows(area, job.settlement().territory(), job.plan().bounds(),
                 job.stock(), job.marker(), job.refuge())
                 && job.schedule().install().stream().noneMatch(step -> StarterSupplyQuarry.touchesColumn(area, step.point())
+                        || StarterSupplyQuarry.touchesColumn(area, step.stance()))
+                && job.schedule().permanent().stream().noneMatch(step -> StarterSupplyQuarry.touchesColumn(area, step.stance()))
+                && job.schedule().remove().stream().noneMatch(step -> StarterSupplyQuarry.touchesColumn(area, step.point())
                         || StarterSupplyQuarry.touchesColumn(area, step.stance()));
     }
 
@@ -7033,6 +7042,13 @@ public final class MinecraftRealmZones {
         }
         if (starterWorkshop != null && run.job.equals(starterWorkshop.supplyOrder())) {
             return settlementFeedback(player, "busy");
+        }
+        var registry = constructionStocks.toOptional().orElse(null);
+        if (registry == null) return settlementFeedback(player, "shelter_stock_unavailable");
+        switch (registry.assignQuarry(settlement, area)) {
+            case REFUSED -> { return settlementFeedback(player, "shelter_supply_quarry_invalid"); }
+            case ASSIGNED -> registry.queueSave(activeServer);
+            case SAME -> { }
         }
         run.quarry = new StarterSupplyQuarry(area);
         run.nextQuarryCheck = uiTick;
@@ -7057,9 +7073,19 @@ public final class MinecraftRealmZones {
         if (held == null || held.phase() != BuilderPhase.BUILDING_HOME || !held.job().token().equals(run.job)
                 || !currentShelterJob(held, activeServer) || !privateScaffoldOwner(held.player())) return;
         run.nextQuarryCheck = uiTick + 20;
+        if (!currentSupplyQuarry(held.job(), run.quarry)) {
+            run.quarry = null;
+            return;
+        }
         refreshStarterSupply(held, run, true);
         if (!run.supplyStockObserved || !run.supply.isSomeAnd(plan -> plan.dispatch() > 0) || run.ordinal >= run.count) return;
         dispatchSupplyStone(held, run.quarry);
+    }
+
+    private boolean currentSupplyQuarry(MinecraftShelterStaging job, StarterSupplyQuarry quarry) {
+        return supplyQuarryAllowed(job, quarry.area())
+                && constructionStocks.andThen(stocks -> stocks.quarry(job.settlement()))
+                        .isSomeAnd(quarry.area()::equals);
     }
 
     private boolean starterReserveCurrent(StarterReserveOrder reserve) {
@@ -7074,7 +7100,8 @@ public final class MinecraftRealmZones {
                         owner.blockPosition().getY(), owner.blockPosition().getZ()))
                 && settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
                 && foundingMarkerAvailable(owner, job.marker(), job.capital())
-                && constructionStocks.andThen(stock -> stock.source(settlement)).isSomeAnd(job.stock()::equals);
+                && constructionStocks.andThen(stock -> stock.source(settlement)).isSomeAnd(job.stock()::equals)
+                && currentSupplyQuarry(job, reserve.quarry());
     }
 
     /** Finish a previously requested buffer after the builder is released. */
