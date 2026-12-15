@@ -7182,10 +7182,14 @@ public final class MinecraftRealmZones {
     /** Saved designations are not permission to fell trees in other active land uses. */
     private boolean supplyGroveAllowed(HeldShelter held, Cuboid grove) {
         var job = held.job();
-        var settlement = job.settlement();
-        var marker = job.marker();
-        if (!groveAvoidsShelter(job, grove)
-                || !constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(job.stock()::equals)
+        return groveAvoidsShelter(job, grove)
+                && groveLandUseAllowed(job.settlement(), job.marker(), job.stock(), grove);
+    }
+
+    private boolean groveLandUseAllowed(SettlementRegistry.Settlement settlement, BlockPoint marker,
+            BlockPoint stock, Cuboid grove) {
+        if (StarterSupplyQuarry.touchesColumn(grove, marker)
+                || !constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(stock::equals)
                 || !constructionStocks.andThen(stocks -> stocks.grove(settlement)).isSomeAnd(grove::equals)
                 || !(completedHomes instanceof Some<MinecraftHomes>(var homes))
                 || !(farmRegions instanceof Some<MinecraftFarmRegions>(var farms))
@@ -8121,6 +8125,7 @@ public final class MinecraftRealmZones {
         try {
             var receipt = survey.fell(work);
             felled = receipt.logs();
+            if (felled == work.logCount()) recordClearedWoodRoot(job);
             if (felled > 0 && tool != null && tool.axe().matches(barrel)) {
                 barrel.getItem(tool.axe().index()).hurtAndBreak(felled, player.level(), null, ignored -> { });
                 barrel.setChanged();
@@ -8140,6 +8145,13 @@ public final class MinecraftRealmZones {
         // The harvest attempt was consumed before the native call. Credit
         // only the confirmed receipt, not swings, expected logs or later hauling.
         if (felled > 0) awardCompletedWork(settlement.id(), job.worker(), CitizenWorkExperience.TIMBER, felled);
+    }
+
+    private void recordClearedWoodRoot(WoodOrder job) {
+        constructionStocks.inspect(registry -> {
+            if (registry.recordClearedRoot(job.settlement(), job.work().stock(), job.grove(), job.work().root())
+                    == MinecraftConstructionStocks.Change.ASSIGNED) registry.queueSave(activeServer);
+        });
     }
 
     private boolean liveWoodOrder(WoodOrder job) {
@@ -8339,14 +8351,8 @@ public final class MinecraftRealmZones {
     /** Replant only the exact root of a fully delivered automatic harvest. */
     private boolean woodReplantCurrent(WoodOrder job, MinecraftStarterWoodSurvey survey) {
         if (job.supply() == null || !liveWoodAuthority(job.owner(), job.settlement(), job.marker())) return false;
-        var held = stagedShelters.get(job.settlement().id());
-        if (held == null || !held.job().token().equals(job.supply().order()) || !currentShelterJob(held, activeServer)) {
-            var reserve = starterReserve;
-            if (!starterReserveCurrent(reserve)
-                    || !reserve.finished().job().token().equals(job.supply().order())) return false;
-            held = reserve.finished();
-        }
-        return supplyGroveAllowed(held, job.grove())
+        return groveLandUseAllowed(job.settlement(), job.marker(), job.work().stock(), job.grove())
+                && constructionStocks.isSomeAnd(registry -> registry.clearedRoots(job.settlement()).contains(job.work().root()))
                 && MinecraftStarterReplant.site(job.work(), job.grove(), survey::terrain)
                 && survey.safeBerth(job.work().stance()) && supplyRockClear(job.owner(), job.work().root());
     }
@@ -8389,7 +8395,12 @@ public final class MinecraftRealmZones {
             if (woodReplantCurrent(job, survey) && citizens.matchesRest(job.settlement().id(), job.worker(), rest)
                     && MinecraftCitizenProjection.atFeet(worker, rest.feet())) {
                 worker.animateWorkStroke();
-                MinecraftStarterReplant.plant(job.owner(), job.work(), worker.workCargo());
+                if (MinecraftStarterReplant.plant(job.owner(), job.work(), worker.workCargo())) {
+                    constructionStocks.inspect(registry -> {
+                        if (registry.recordPlantedRoot(job.settlement(), job.work().stock(), job.grove(), job.work().root())
+                                == MinecraftConstructionStocks.Change.ASSIGNED) registry.queueSave(activeServer);
+                    });
+                }
             }
         } catch (RuntimeException error) {
             if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm grove replanting", error);
@@ -8479,6 +8490,7 @@ public final class MinecraftRealmZones {
                         registry.queueSave(activeServer);
                     }
                 });
+                recordClearedWoodRoot(job);
                 woodRefill = new WoodRefill(job.owner(), job.settlement(), job.marker(), job.grove(),
                         job.work().stock(), uiTick + 200);
             }

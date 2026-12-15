@@ -165,6 +165,47 @@ final class MinecraftConstructionStocksTest {
     }
 
     @Test
+    void clearedRootsSurviveReloadAndOnlyConfirmedPlantingRetiresThem() {
+        var stocks = new MinecraftConstructionStocks();
+        var grove = new Cuboid(new BlockPoint(0, 0, 0), new BlockPoint(2, 6, 3));
+        var first = new BlockPoint(1, 1, 1);
+        var second = new BlockPoint(1, 1, 2);
+        stocks.assign(SETTLEMENT, BARREL);
+        stocks.assignGrove(SETTLEMENT, grove);
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED,
+                stocks.recordClearedRoot(SETTLEMENT, BARREL, grove, grove.min()));
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED,
+                stocks.recordClearedRoot(SETTLEMENT, first, grove, first));
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED,
+                stocks.recordClearedRoot(SETTLEMENT, BARREL, grove, first));
+        assertEquals(MinecraftConstructionStocks.Change.SAME,
+                stocks.recordClearedRoot(SETTLEMENT, BARREL, grove, first));
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED,
+                stocks.recordClearedRoot(SETTLEMENT, BARREL, grove, second));
+        assertEquals(MinecraftConstructionStocks.Change.SAME, stocks.assignGrove(SETTLEMENT, grove));
+        var encoded = MinecraftConstructionStocks.CODEC.encodeStart(JsonOps.INSTANCE, stocks).getOrThrow();
+        var recovered = MinecraftConstructionStocks.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(java.util.List.of(first, second), recovered.clearedRoots(SETTLEMENT));
+        var wrongOwner = new Settlement(ID, new UUID(0, 3), WORLD, TERRITORY, new Revision(2));
+        assertTrue(recovered.clearedRoots(wrongOwner).isEmpty());
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED,
+                recovered.recordPlantedRoot(wrongOwner, BARREL, grove, first));
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED,
+                recovered.recordPlantedRoot(SETTLEMENT, BARREL, grove, first));
+        assertEquals(MinecraftConstructionStocks.Change.SAME,
+                recovered.recordPlantedRoot(SETTLEMENT, BARREL, grove, first));
+        assertEquals(java.util.List.of(second), recovered.clearedRoots(SETTLEMENT));
+        var malformed = encoded.deepCopy().getAsJsonObject();
+        var roots = malformed.getAsJsonArray("sources").get(0).getAsJsonObject()
+                .getAsJsonObject("grove").getAsJsonArray("cleared_roots");
+        roots.add(roots.get(0).deepCopy());
+        assertTrue(MinecraftConstructionStocks.CODEC.parse(JsonOps.INSTANCE, malformed).error().isPresent());
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED,
+                recovered.assignGrove(SETTLEMENT, new Cuboid(new BlockPoint(6, 0, 0), new BlockPoint(8, 6, 2))));
+        assertTrue(recovered.clearedRoots(SETTLEMENT).isEmpty());
+    }
+
+    @Test
     void rejectsDuplicateSavedIdentities() {
         var stocks = new MinecraftConstructionStocks();
         stocks.assign(SETTLEMENT, BARREL);
