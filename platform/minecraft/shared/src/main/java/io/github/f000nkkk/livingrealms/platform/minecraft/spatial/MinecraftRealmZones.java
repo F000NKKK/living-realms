@@ -712,6 +712,7 @@ public final class MinecraftRealmZones {
     private final DiagnosticRateLimit diagnostics = new DiagnosticRateLimit();
     // The launcher opts in only when it can account for every loaded protection participant.
     private final boolean privateScaffoldMutationSupported;
+    private final MinecraftTransportAuthority transportAuthority;
 
     public MinecraftRealmZones() {
         this((player, frame) -> false);
@@ -732,7 +733,13 @@ public final class MinecraftRealmZones {
 
     public MinecraftRealmZones(RealmOverlayTransport transport, UiStateTransport<WandUiDelivery> wandUiTransport,
             ServerDebugConfig debug, boolean privateScaffoldMutationSupported) {
+        this(transport, wandUiTransport, debug, privateScaffoldMutationSupported, MinecraftTransportAuthority.NONE);
+    }
+
+    public MinecraftRealmZones(RealmOverlayTransport transport, UiStateTransport<WandUiDelivery> wandUiTransport,
+            ServerDebugConfig debug, boolean privateScaffoldMutationSupported, MinecraftTransportAuthority transportAuthority) {
         this.privateScaffoldMutationSupported = privateScaffoldMutationSupported;
+        this.transportAuthority = java.util.Objects.requireNonNull(transportAuthority);
         this.debug = java.util.Objects.requireNonNull(debug);
         this.transport = java.util.Objects.requireNonNull(transport);
         this.wandUiTransport = java.util.Objects.requireNonNull(wandUiTransport);
@@ -913,6 +920,8 @@ public final class MinecraftRealmZones {
             tickBuildRetreat();
             tickBuildWrite();
             tickCitizenMotion(server);
+            // Admission gets every fourth tick when enabled; active routes retain the other even ticks.
+            tickTransportAdmission(server);
             // Share the existing search slot; leave alternating ticks to legacy work.
             if (transportRoutes != null && transportRoutes.tick(uiTick,
                     uiTick % 2 == 0 && lastCitizenPathTick != uiTick)) {
@@ -1062,6 +1071,56 @@ public final class MinecraftRealmZones {
         } finally {
             if (!accepted) lease.close();
         }
+    }
+
+    /** Server-owned admission. No player presence or diagnostic/experimental switch. */
+    private void tickTransportAdmission(MinecraftServer server) {
+        if (transportAuthority == MinecraftTransportAuthority.NONE || server != activeServer
+                || transportOrders == null || transportRoutes == null || transportTransfers == null
+                || transportSealing == null || !transportOrders.hasQueued() || uiTick % 4 != 0
+                || lastCitizenPathTick == uiTick || settlements.isDirty() || citizens.isDirty()) return;
+        // Count even a refused preflight as consuming the slot. An attempt can run two local searches.
+        lastCitizenPathTick = uiTick;
+        try {
+            if (!citizens.prepareTransportOccupancy()) return;
+            MinecraftTransportScheduler.probe(citizens, transportOrders, transportRoutes, transportTransfers,
+                    transportSealing, citizenMotionReservations, citizenArrivalFacing,
+                    order -> transportScope(server, order),
+                    id -> activeCitizenSteps.containsKey(id) || busyForWork(id),
+                    activeWorldBudget, this::requestSave, this::transportFailure);
+        } catch (RuntimeException failure) {
+            transportFailure(failure);
+        }
+    }
+
+    private void transportFailure(RuntimeException failure) {
+        if (diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
+            LOGGER.error("Living Realms transport admission or execution failed; custody retained", failure);
+        }
+    }
+
+    private java.util.Optional<MinecraftTransportScheduler.Scope> transportScope(MinecraftServer server,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Order order) {
+        if (server != activeServer || !server.isSameThread()) return java.util.Optional.empty();
+        var row = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.SavedOrder(
+                order, null, io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Phase.QUEUED);
+        if (!transportRowAuthorized(row)) return java.util.Optional.empty();
+        var settlement = settlements.find(order.settlement()).toOptional().orElseThrow();
+        var grant = transportAuthority.authorize(server, order, settlement).orElse(null);
+        if (grant == null || !grant.matches(server, order, settlement.founder())) return java.util.Optional.empty();
+        var domain = transportOrders;
+        java.util.function.BooleanSupplier current = () -> activeServer == server && server.isSameThread()
+                && transportOrders == domain && transportRowAuthorized(row)
+                && settlements.find(order.settlement()).isSomeAnd(value ->
+                        value.founder().equals(settlement.founder()) && value.territory().equals(settlement.territory()))
+                && grant.matches(server, order, settlement.founder()) && grant.current().getAsBoolean();
+        if (!current.getAsBoolean()) return java.util.Optional.empty();
+        var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(
+                net.minecraft.resources.Identifier.parse(order.resource().toString()));
+        var sample = item.getDefaultInstance();
+        if (sample.isEmpty()) return java.util.Optional.empty();
+        return java.util.Optional.of(new MinecraftTransportScheduler.Scope(grant.level(), settlement.territory(),
+                sample, current, grant.cellAllowed(), id -> Set.of()));
     }
 
     private void captureTransport() {
@@ -3694,7 +3753,9 @@ public final class MinecraftRealmZones {
         turn.candidates().forEach(candidate -> {
             if (citizens.isDirty() || settlements.isDirty() || !citizens.projectionLocationCurrent(candidate)) return;
             var value = candidate.settlement();
-            if (activeCitizenSteps.containsKey(candidate.state().identity().citizen())) {
+            var candidateId = candidate.state().identity().citizen();
+            if (activeCitizenSteps.containsKey(candidateId)
+                    || (transportRoutes != null && transportRoutes.moving(candidateId))) {
                 return; // A transient intermediate sample is not a stale projection.
             }
             var existing = server.overworld().getEntityInAnyDimension(candidate.state().identity().citizen());

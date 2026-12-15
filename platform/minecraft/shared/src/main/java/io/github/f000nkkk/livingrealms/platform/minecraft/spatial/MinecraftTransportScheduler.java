@@ -86,7 +86,8 @@ final class MinecraftTransportScheduler {
                 || from.equals(order.destination()) || to.equals(order.source())) return Optional.empty();
         return MinecraftTransportAdmission.tryAdmit(scope.level(), scope.territory(), citizens, orders,
                 routes, transfers, sealing, ticket, worker, citizens.day(), scope.sample(), from, to,
-                shared, arrivals, scope.current(), scope.cellAllowed(), busy,
+                shared, arrivals, scope.current(), point -> scope.cellAllowed().test(point)
+                        && citizens.transportCellFree(order.settlement(), resident, point), busy,
                 () -> scope.occupied().apply(resident), memory, save, failures);
     }
 

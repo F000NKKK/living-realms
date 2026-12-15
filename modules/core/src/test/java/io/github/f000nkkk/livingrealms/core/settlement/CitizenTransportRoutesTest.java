@@ -85,8 +85,11 @@ final class CitizenTransportRoutesTest {
             assertTrue(routes.tick(0, true));
             assertEquals(1, first.plans);
             assertEquals(0, second.plans);
+            assertFalse(routes.moving(a.worker()));
             assertTrue(routes.tick(1, true));
+            assertTrue(routes.moving(b.worker()));
             for (int tick = 2; tick <= 1 + CitizenStepMotion.TICKS; tick++) routes.tick(tick, true);
+            assertFalse(routes.moving(b.worker()));
             assertEquals(at(9), second.rest);
             assertEquals(1, second.saves);
             assertTrue(routes.takeArrival(b));

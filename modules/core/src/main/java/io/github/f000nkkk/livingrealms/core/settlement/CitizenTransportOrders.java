@@ -288,6 +288,12 @@ public final class CitizenTransportOrders {
         return Optional.empty();
     }
 
+    /** Constant-time empty check over the fixed priority lanes. */
+    public synchronized boolean hasQueued() {
+        for (var priority : Priority.values()) if (!queuedOrders.get(priority).isEmpty()) return true;
+        return false;
+    }
+
     /** A detached observation choice, not assignment or permission authority. */
     public record DispatchProbe(Ticket queued, int residentIndex, int variant) {}
 

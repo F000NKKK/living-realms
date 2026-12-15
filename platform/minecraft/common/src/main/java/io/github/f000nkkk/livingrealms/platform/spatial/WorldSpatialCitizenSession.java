@@ -533,6 +533,18 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     }
 
     /** True when a different resident occupies the actual destination cell. */
+    public boolean prepareTransportOccupancy() {
+        checkOpen();
+        return ensureOccupancy();
+    }
+
+    /** Cache-only lookup for a path reader. Never trigger a world scan per edge. */
+    public boolean transportCellFree(UUID settlement, UUID resident, BlockPoint point) {
+        checkOpen();
+        return occupiedCells != null && occupiedCells.getOrDefault(new OccupiedCell(settlement, point), Set.of())
+                .stream().noneMatch(id -> !id.equals(resident));
+    }
+
     private boolean occupiedByOther(UUID settlement, BlockPoint point, UUID citizen) {
         if (ensureOccupancy()) {
             return occupiedCells.getOrDefault(new OccupiedCell(settlement, point), Set.of())

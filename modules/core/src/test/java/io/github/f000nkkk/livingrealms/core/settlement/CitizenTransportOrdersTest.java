@@ -85,6 +85,21 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void queuedAdmissionSignalTracksAssignmentRequeueAndCancellation() {
+        var orders = new CitizenTransportOrders();
+        assertFalse(orders.hasQueued());
+        var order = order(1, 0, 1, NORMAL);
+        assertTrue(orders.submit(order));
+        assertTrue(orders.hasQueued());
+        var ticket = orders.assign(order.id(), id(90), 3, 3, 3).orElseThrow();
+        assertFalse(orders.hasQueued());
+        assertTrue(orders.interrupt(ticket));
+        assertTrue(orders.hasQueued());
+        assertTrue(orders.cancelQueued(orders.current(order.id()).orElseThrow()));
+        assertFalse(orders.hasQueued());
+    }
+
+    @Test
     void dispatchProbesRotateEachOrderIndependentlyThroughEveryResidentAndVariant() {
         var orders = new CitizenTransportOrders();
         var a = order(1, 0, 1, NORMAL);

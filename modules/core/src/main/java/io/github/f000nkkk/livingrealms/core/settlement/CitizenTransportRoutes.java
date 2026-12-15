@@ -85,6 +85,13 @@ public final class CitizenTransportRoutes implements AutoCloseable {
         return routes.containsKey(worker);
     }
 
+    /** A native intermediate sample must not be reconciled as an idle projection. */
+    public boolean moving(UUID worker) {
+        checkOwner();
+        var route = routes.get(worker);
+        return route != null && route.step != null;
+    }
+
     /** True if the planning slot was spent, even when no path was available. */
     public boolean tick(long tick, boolean searchAllowed) {
         checkOwner();
