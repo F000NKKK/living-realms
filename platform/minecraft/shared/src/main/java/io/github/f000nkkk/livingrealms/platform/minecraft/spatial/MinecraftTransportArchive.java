@@ -80,6 +80,15 @@ final class MinecraftTransportArchive extends SavedData {
             Codec.STRING.fieldOf("priority").forGetter(OrderRow::priority)
     ).apply(instance, OrderRow::new));
 
+    /** Exact order encoding shared with the independent owner-consent registry. */
+    static final Codec<CitizenTransportOrders.Order> ORDER_CODEC = ORDER.comapFlatMap(row -> {
+        try {
+            return DataResult.success(row.order());
+        } catch (IllegalArgumentException invalid) {
+            return DataResult.error(() -> "Invalid transport order");
+        }
+    }, OrderRow::from);
+
     private record Row(OrderRow order, Optional<UUID> worker, String phase, Optional<String> uncertainTransfer) {
         static Row from(CitizenTransportOrders.SavedOrder saved) {
             return new Row(OrderRow.from(saved.order()), Optional.ofNullable(saved.worker()), saved.phase().name(),
