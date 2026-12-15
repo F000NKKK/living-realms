@@ -582,12 +582,20 @@ final class WorldSpatialCitizenSessionTest {
                 for (int bytes = 1024; bytes <= 8192; bytes += 64) {
                     var limited = new WorldSpatialCitizenSession.Configuration(4, 16, 8,
                             new CitizenPartitionPool.Configuration(8, 16, 1024, bytes), valid.routing());
+                    Files.deleteIfExists(file);
                     try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, limited)) {
+                        assertTrue(session.checkpoint());
+                        long retained = budget.reservedBytes();
                         var result = session.ensureInitialCrew(HOME);
                         if (result.isErr()) {
                             var refusal = result.err().toOptional().orElseThrow();
                             failures.add(refusal.getClass());
                             assertEquals(0, session.count(), "First founder must roll back at " + bytes);
+                            assertEquals(0, session.partitionCount(), "Failed new store must retire at " + bytes);
+                            assertFalse(session.isDirty(), "Unpublished founder must not dirty the checkpoint at " + bytes);
+                            assertFalse(session.checkpoint());
+                            assertEquals(retained, budget.reservedBytes(), "Failed new store must release memory at " + bytes);
+                            assertTrue(CitizenSpatialArchive.load(file).partitions().isEmpty());
                             for (int i = 0; i < 4; i++) {
                                 assertTrue(session.referenceFor(CitizenWorldContracts.initialIdentity(HOME, i)).isNone());
                             }

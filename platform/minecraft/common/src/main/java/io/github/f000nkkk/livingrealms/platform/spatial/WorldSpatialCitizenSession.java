@@ -304,30 +304,32 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             var id = CitizenWorldContracts.initialIdentity(settlement, i);
             var existing = referenceFor(id);
             if (existing.isSome()) {
-                var repaired = initializeFounder(settlement, id, existing.toOptional().orElseThrow(), i);
+                var repaired = initializeFounder(settlement, id, existing.toOptional().orElseThrow(), i, true);
                 if (repaired.isErr()) return err(repaired.err().toOptional().orElseThrow());
                 continue;
             }
+            int partitionsBefore = partitionCount();
             var admission = active.pool().admit(settlements.registry(), id, settlement);
             if (admission.isErr()) return err(new CrewStorage(admission.err().toOptional().orElseThrow()));
             var ref = admission.ok().toOptional().orElseThrow();
             boolean committed = false;
             try {
-                var initialized = initializeFounder(settlement, id, ref, i);
+                var initialized = initializeFounder(settlement, id, ref, i, false);
                 if (initialized.isErr()) return err(initialized.err().toOptional().orElseThrow());
                 releaseProjectionOrder();
                 markDirty();
                 committed = true;
             } finally {
-                if (!committed && !active.pool().remove(id, ref)) {
-                    throw new IllegalStateException("Founder rollback failed");
-                }
+                if (!committed) active.pool().rollbackAdmission(id, ref, partitionsBefore);
             }
         }
         return ok(CitizenLifeProfile.FOUNDER_COUNT);
     }
 
-    private Result<Boolean, CrewFailure> initializeFounder(UUID settlement, UUID id, EntityRef ref, int index) {
+    /** A repair can commit individual components on an existing row; a new row
+     * only becomes a persistent change after the whole founder is initialized. */
+    private Result<Boolean, CrewFailure> initializeFounder(UUID settlement, UUID id, EntityRef ref, int index,
+            boolean existing) {
         var storage = store(ref);
         var genomes = new CitizenGenomeStorage(storage, catalog);
         var lives = new CitizenLifeStorage(storage, catalog);
@@ -338,21 +340,21 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             var result = genomes.initialize(ref, CitizenGenetics.founder(
                     settlement.getMostSignificantBits() ^ settlement.getLeastSignificantBits(), id));
             if (result.isErr()) return err(new CrewGenome(result.err().toOptional().orElseThrow()));
-            markDirty();
+            if (existing) markDirty();
         }
         if (lives.profile(ref).isNone()) {
             releaseDemographicSnapshot();
             releaseProjectionOrder();
             var result = lives.initialize(ref, CitizenLifeProfile.founder(id, index, day()));
             if (result.isErr()) return err(new CrewLife(result.err().toOptional().orElseThrow()));
-            markDirty();
+            if (existing) markDirty();
         }
         if (lineages.lineage(ref).isNone()) {
             releaseDemographicSnapshot();
             releaseProjectionOrder();
             var result = lineages.initialize(ref, new CitizenLineage.Founder());
             if (result.isErr()) return err(new CrewLineage(result.err().toOptional().orElseThrow()));
-            markDirty();
+            if (existing) markDirty();
         }
         return ok(true);
     }

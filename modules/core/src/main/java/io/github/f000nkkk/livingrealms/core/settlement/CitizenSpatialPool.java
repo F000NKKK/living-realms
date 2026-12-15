@@ -786,6 +786,21 @@ public final class CitizenSpatialPool {
         return true;
     }
 
+    /**
+     * Roll back an unpublished admission on the same owner thread. A store
+     * provisioned by this admission is empty again and must be retired; an
+     * existing store remains reusable. No other resident may be admitted
+     * between the caller's partition count and this rollback.
+     */
+    public void rollbackAdmission(UUID citizen, EntityRef expected, int partitionsBefore) {
+        var partition = registry.route(expected).toOptional().orElseThrow();
+        if (!remove(citizen, expected)) throw new IllegalStateException("Citizen admission rollback failed");
+        if (registry.size() > partitionsBefore) {
+            if (!pool.reclaimEmpty(partition)) throw new IllegalStateException("Admission store rollback failed");
+            removeAvailability(localities.remove(partition), partition);
+        }
+    }
+
     /** Reclaim at most limit empty partitions; retire their locality metadata together. */
     public int reclaimEmpty(int limit) {
         registry.size();
