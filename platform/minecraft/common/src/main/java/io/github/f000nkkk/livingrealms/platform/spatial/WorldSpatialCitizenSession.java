@@ -316,6 +316,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         var lineages = new CitizenLineageStorage(storage, catalog);
         if (genomes.genome(ref).isNone()) {
             releaseDemographicSnapshot();
+            releaseProjectionOrder();
             var result = genomes.initialize(ref, CitizenGenetics.founder(
                     settlement.getMostSignificantBits() ^ settlement.getLeastSignificantBits(), id));
             if (result.isErr()) return err(new CrewGenome(result.err().toOptional().orElseThrow()));
@@ -323,12 +324,14 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         }
         if (lives.profile(ref).isNone()) {
             releaseDemographicSnapshot();
+            releaseProjectionOrder();
             var result = lives.initialize(ref, CitizenLifeProfile.founder(id, index, day()));
             if (result.isErr()) return err(new CrewLife(result.err().toOptional().orElseThrow()));
             markDirty();
         }
         if (lineages.lineage(ref).isNone()) {
             releaseDemographicSnapshot();
+            releaseProjectionOrder();
             var result = lineages.initialize(ref, new CitizenLineage.Founder());
             if (result.isErr()) return err(new CrewLineage(result.err().toOptional().orElseThrow()));
             markDirty();

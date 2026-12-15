@@ -1280,6 +1280,49 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void founderProfileRepairReclaimsOptionalCachesWithoutChangingMembership() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("founder-profile-cache-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var founders = java.util.stream.IntStream.range(0, 4)
+                        .mapToObj(i -> CitizenWorldContracts.initialIdentity(HOME, i)).sorted().toList();
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    for (var founder : founders) assertTrue(session.admit(founder, HOME).isOk());
+                    assertTrue(session.checkpoint());
+                    var refs = founders.stream().map(session::referenceFor).toList();
+                    assertEquals(4, session.projectionBatch(0, 4).candidates().size());
+                    assertEquals(4, session.agePopulationBySettlement().get(HOME).unknown());
+                    assertTrue(session.projectionOrderReservedBytes() > 0);
+                    assertTrue(session.demographicSnapshotReservedBytes() > 0);
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertEquals(0, session.projectionOrderReservedBytes());
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    assertEquals(refs, founders.stream().map(session::referenceFor).toList());
+                    assertEquals(founders, session.residentIds(HOME));
+                    assertEquals(4, session.agePopulationBySettlement().get(HOME).adults());
+                    assertEquals(4, session.projectionBatch(0, 4).candidates().size());
+                    long withCaches = budget.reservedBytes();
+                    assertTrue(session.checkpoint());
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertEquals(withCaches, budget.reservedBytes());
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(founders, session.residentIds(HOME));
+                    assertEquals(4, session.agePopulationBySettlement().get(HOME).adults());
+                    assertTrue(founders.stream().allMatch(id -> session.appearance(id).isSome()));
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void refusesFounderCrewWhenCapacityOrIdentityConflictsBeforeMutation() throws IOException {
         UUID other = new UUID(0, 70);
         for (var backend : MemoryBackend.values()) {
