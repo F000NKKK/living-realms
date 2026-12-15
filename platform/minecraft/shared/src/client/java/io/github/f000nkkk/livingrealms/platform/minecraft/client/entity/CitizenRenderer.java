@@ -340,8 +340,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         var bed = state.bedRest;
         pose.translate(-bed.directionX() * .9F * entityScale, .13F * entityScale,
                 -bed.directionZ() * .9F * entityScale);
-        pose.mulPose(Axis.YP.rotationDegrees(bed.yaw()));
-        pose.mulPose(Axis.XP.rotationDegrees(90F));
+        pose.rotateDegrees(Axis.YP, bed.yaw());
+        pose.rotateDegrees(Axis.XP, 90F);
     }
 
     private static void applyStepPose(CitizenEntity entity, State state, float partialTicks, int identityHash) {

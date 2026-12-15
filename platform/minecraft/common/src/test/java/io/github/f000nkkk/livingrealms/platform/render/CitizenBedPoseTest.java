@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.render;
 
+import java.util.HashSet;
+
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -43,5 +45,46 @@ final class CitizenBedPoseTest {
         assertEquals(0, CitizenBedPose.encode(p(2,0), p(0,0), p(1,1)));
         assertEquals(0, CitizenBedPose.encode(p(1,0), p(0,0), new BlockPoint(0,65,1)));
         assertEquals(0, CitizenBedPose.encode(p(Integer.MAX_VALUE,0), p(Integer.MAX_VALUE-1,0), p(Integer.MIN_VALUE,0)));
+    }
+
+    @Test void onlyFreeSideNeighborsRoundTripAcrossAllPackedCues() {
+        var encodings = new HashSet<Integer>();
+        var foot = p(0, 0);
+        for (int[] direction : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+            var head = p(direction[0], direction[1]);
+            for (int x = -3; x <= 3; x++) {
+                for (int z = -3; z <= 3; z++) {
+                    var stance = p(x, z);
+                    int headDistance = Math.abs(x - head.x()) + Math.abs(z - head.z());
+                    int footDistance = Math.abs(x - foot.x()) + Math.abs(z - foot.z());
+                    int cue = CitizenBedPose.encode(head, foot, stance);
+                    if (Math.min(headDistance, footDistance) != 1) {
+                        assertEquals(0, cue, stance.toString());
+                        continue;
+                    }
+                    assertNotEquals(0, cue, stance.toString());
+                    assertTrue(encodings.add(cue), "duplicate packed stance");
+                    var decoded = CitizenBedPose.decode(cue).orElseThrow();
+                    assertEquals(head.x() - x, decoded.headX());
+                    assertEquals(head.z() - z, decoded.headZ());
+                    assertEquals(direction[0], decoded.directionX());
+                    assertEquals(direction[1], decoded.directionZ());
+                }
+            }
+        }
+        assertEquals(24, encodings.size());
+        for (int cue = 0; cue < 512; cue++) {
+            assertEquals(encodings.contains(cue), CitizenBedPose.decode(cue).isPresent(), "cue " + cue);
+        }
+    }
+
+    @Test void refusesMismatchedBedHeightsAndHighBitsOnActiveCues() {
+        var head = p(1, 0);
+        var stance = p(1, 1);
+        assertEquals(0, CitizenBedPose.encode(head, new BlockPoint(0, 65, 0), stance));
+        int cue = CitizenBedPose.encode(head, p(0, 0), stance);
+        assertNotEquals(0, cue);
+        assertTrue(CitizenBedPose.decode(cue | (1 << 9)).isEmpty());
+        assertTrue(CitizenBedPose.decode(cue | Integer.MIN_VALUE).isEmpty());
     }
 }
