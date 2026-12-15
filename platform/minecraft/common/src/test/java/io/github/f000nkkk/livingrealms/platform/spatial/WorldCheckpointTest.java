@@ -933,6 +933,13 @@ final class WorldCheckpointTest {
             assertFalse(settlements.isDirty());
             assertTrue(citizens.isDirty());
             assertEquals(0, staging.reservedBytes());
+            var failure = assertThrows(IOException.class, checkpoint::finish);
+            assertNotNull(failure);
+            assertFalse(settlements.isDirty());
+            assertTrue(citizens.isDirty());
+            assertFalse(Files.exists(citizenPath));
+            assertEquals(0, staging.reservedBytes());
+            assertEquals(0, staging.snapshot().activeReservations());
             Files.createDirectory(citizenPath.getParent());
             checkpoint.finish();
             assertFalse(citizens.isDirty());

@@ -1015,7 +1015,16 @@ final class WorldSpatialCitizenSessionTest {
                     assertEquals(cache, session.demographicSnapshotReservedBytes());
                     assertEquals(Map.of(HOME, new WorldSpatialCitizenSession.AgePopulation(1, 0, 0, 0, 0, 1, 1)), initial);
                     session.releaseDemographicSnapshot();
+                    try (var pressure = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
+                        pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
+                        long before = budget.reservedBytes();
+                        assertEquals(finalCounts, session.agePopulationBySettlement());
+                        assertEquals(finalCounts, session.agePopulationBySettlement());
+                        assertEquals(0, session.demographicSnapshotReservedBytes());
+                        assertEquals(before, budget.reservedBytes());
+                    }
                     assertEquals(finalCounts, session.agePopulationBySettlement());
+                    assertEquals(cache, session.demographicSnapshotReservedBytes());
                     assertTrue(session.checkpoint());
                 }
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
