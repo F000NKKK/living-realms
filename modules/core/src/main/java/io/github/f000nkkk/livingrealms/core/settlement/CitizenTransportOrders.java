@@ -149,6 +149,20 @@ public final class CitizenTransportOrders {
         return Optional.of(replace(expected, expected.worker(), Phase.RELEASE_CONFIRMED));
     }
 
+    /**
+     * Final metadata retirement. The host must bind the successful cleanup
+     * receipt to this world's current ticket and revalidate live custody.
+     * No inventory mutation or filesystem access under the domain lock.
+     */
+    public synchronized boolean retireReleased(Ticket expected, CitizenTransportJournal.CleanupReceipt receipt) {
+        if (expected == null || receipt == null || !held(expected, Phase.RELEASE_CONFIRMED)
+                || !receipt.released().equals(new SavedOrder(expected.order(), expected.worker(),
+                        Phase.RELEASE_CONFIRMED))) return false;
+        releaseAssignment(expected);
+        retire(expected);
+        return true;
+    }
+
     /** Includes quarantined and confirmed-but-not-retired workers. */
     public synchronized boolean ownsWorker(UUID worker) {
         return workers.containsKey(worker);

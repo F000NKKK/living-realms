@@ -1769,6 +1769,28 @@ final class MinecraftSavedShelterObservationTest {
         Files.delete(receipt);
         assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceTransportStock(
                 directory, VERSION, WORLD, journal, selected, registries, sync));
+        // Restore the exact publication receipt for the retirement fixture.
+        io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.seal(receipt, selected,
+                java.security.MessageDigest.getInstance("SHA-256").digest(bytes), sync);
+        var retirement = MinecraftTransportRetirement.begin(directory, directory, VERSION, domain, releaseTicket)
+                .orElseThrow();
+        assertTrue(MinecraftTransportRetirement.begin(directory, directory, VERSION, domain, confirmed).isEmpty());
+        var cleaned = retirement.cleanup().run(sync).orElseThrow();
+        assertFalse(Files.exists(journal));
+        assertTrue(domain.ownsWorker(selected.worker()));
+        assertFalse(retirement.finish(restored, cleaned));
+        assertTrue(retirement.finish(domain, cleaned));
+        assertFalse(retirement.finish(domain, cleaned));
+        assertFalse(domain.ownsWorker(selected.worker()));
+        assertTrue(domain.current(order.id()).isEmpty());
+        // Crash before saving the row removal: the old inert release row still
+        // permits an empty cleanup retry, never a new transfer.
+        var afterCrash = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.restore(
+                domain.limits(), java.util.List.of(cleaned.released())).orElseThrow();
+        var retry = MinecraftTransportRetirement.begin(directory, directory, VERSION, afterCrash,
+                afterCrash.current(order.id()).orElseThrow()).orElseThrow();
+        assertTrue(retry.finish(afterCrash, retry.cleanup().run(sync).orElseThrow()));
+        assertFalse(afterCrash.ownsWorker(selected.worker()));
     }
 
     private static void writeTransportSavedData(Path file, Tag data) throws IOException {

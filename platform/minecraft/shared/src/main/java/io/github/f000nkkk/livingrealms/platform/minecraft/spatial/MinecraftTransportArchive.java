@@ -217,6 +217,33 @@ final class MinecraftTransportArchive extends SavedData {
                 journal, dataVersion, phase));
     }
 
+    /**
+     * Re-force an exact persisted release row independently of the journal:
+     * after a crash some or all of its records may already be durably deleted.
+     * Host must authenticate the archive and world, exclude native writes and
+     * independently revalidate released custody before scheduling this work.
+     */
+    static Optional<CitizenTransportJournal.CleanupReceipt> cleanReleasedDelivery(Path worldRoot,
+            Path dataDirectory, int dataVersion, CitizenTransportOrders.SavedOrder released,
+            DirectorySync host) throws IOException {
+        if (released.phase() != CitizenTransportOrders.Phase.RELEASE_CONFIRMED) return Optional.empty();
+        var selected = new CitizenTransportJournal.Selection(released.order(), released.worker(),
+                CitizenTransportOrders.Transfer.DEPOSIT);
+        var file = ID.withSuffix(".dat").resolveAgainst(dataDirectory);
+        if (!matchesDeliveryPhase(file, dataVersion, selected, released.phase())) return Optional.empty();
+        try (var channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS)) {
+            channel.force(true);
+        }
+        if (host.force(file.getParent()) != DirectorySync.Outcome.FORCED) {
+            throw new IOException("Released checkpoint directory durability unavailable");
+        }
+        if (!matchesDeliveryPhase(file, dataVersion, selected, released.phase())) return Optional.empty();
+        var result = CitizenTransportJournal.cleanReleased(worldRoot, released, host);
+        return matchesDeliveryPhase(file, dataVersion, selected, released.phase())
+                ? Optional.of(result) : Optional.empty();
+    }
+
     private static boolean matchesDeliveryPhase(Path file, int version,
             CitizenTransportJournal.Selection selected, CitizenTransportOrders.Phase phase) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > FILE_LIMIT) {

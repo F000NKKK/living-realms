@@ -179,6 +179,96 @@ public final class CitizenTransportJournal {
                 .put(java.util.HexFormat.of().parseHex(identity)).array();
     }
 
+    /** Successful cold cleanup, not constructible by a caller. */
+    public static final class CleanupReceipt {
+        private final Path worldRoot;
+        private final CitizenTransportOrders.SavedOrder released;
+
+        private CleanupReceipt(Path worldRoot, CitizenTransportOrders.SavedOrder released) {
+            this.worldRoot = worldRoot;
+            this.released = released;
+        }
+
+        public Path worldRoot() { return worldRoot; }
+        public CitizenTransportOrders.SavedOrder released() { return released; }
+    }
+
+    /**
+     * Trusted host boundary: the exact RELEASE_CONFIRMED row must already be
+     * durably saved, live custody revalidated and competing native writes excluded.
+     * Keep the row until this cleanup returns successfully. Validate every
+     * remaining record before deletion; never remove a foreign or damaged file.
+     * Delete admissions last, with directory barriers before and between deletions,
+     * so a cold scan can always reconstruct any remaining direction.
+     */
+    public static CleanupReceipt cleanReleased(Path worldRoot, CitizenTransportOrders.SavedOrder released,
+            DirectorySync host) throws IOException {
+        requireNonNull(host);
+        if (released.phase() != CitizenTransportOrders.Phase.RELEASE_CONFIRMED) {
+            throw new IOException("Transport cleanup requires persisted release confirmation");
+        }
+        var root = worldRoot.toAbsolutePath().normalize();
+        var paths = new java.util.ArrayList<Path>(7);
+        for (var transfer : CitizenTransportOrders.Transfer.values()) {
+            var selected = new Selection(released.order(), released.worker(), transfer);
+            var intent = CitizenTransportSealing.intentPath(root, selected);
+            var admission = admissionPath(intent);
+            var receipt = receiptPath(intent);
+            var completion = completionPath(intent);
+            boolean hasAdmission = present(admission);
+            boolean hasIntent = present(intent);
+            boolean hasReceipt = present(receipt);
+            boolean hasCompletion = present(completion);
+            if ((hasIntent || hasReceipt || hasCompletion) && !hasAdmission
+                    || hasCompletion && transfer != CitizenTransportOrders.Transfer.DEPOSIT) {
+                throw new IOException("Invalid residual transport records");
+            }
+            if (hasAdmission) {
+                if (!inspectAdmission(intent, released.order().id(), transfer).equals(selected)) {
+                    throw new IOException("Foreign transport cleanup admission");
+                }
+            }
+            byte[] evidence = hasIntent ? load(intent, selected) : null;
+            byte[] receiptBytes = hasReceipt ? load(receipt, selected, DIGEST_BYTES) : null;
+            if (hasReceipt && (evidence == null || receiptBytes.length != DIGEST_BYTES
+                    || !MessageDigest.isEqual(receiptBytes, digest().digest(evidence)))) {
+                throw new IOException("Invalid residual transport receipt");
+            }
+            if (hasCompletion) {
+                if (!hasReceipt) throw new IOException("Incomplete residual transport completion");
+                byte[] payload = load(completion, selected, COMPLETION_BYTES);
+                if (payload.length != COMPLETION_BYTES) throw new IOException("Invalid completion length");
+                int dataVersion = ByteBuffer.wrap(payload).getInt(Integer.BYTES);
+                inspectCompletion(intent, selected, dataVersion);
+                paths.add(completion);
+            }
+            if (hasReceipt) paths.add(receipt);
+            if (hasIntent) paths.add(intent);
+            if (hasAdmission) paths.add(admission);
+        }
+        // Also makes a previous interrupted deletion durable before retrying.
+        forceCleanupDirectory(root, host);
+        for (var path : paths) {
+            Files.delete(path);
+            forceCleanupDirectory(root, host);
+        }
+        return new CleanupReceipt(root, released);
+    }
+
+    private static boolean present(Path file) throws IOException {
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return false;
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Invalid residual transport record");
+        }
+        return true;
+    }
+
+    private static void forceCleanupDirectory(Path root, DirectorySync host) throws IOException {
+        if (host.force(root) != DirectorySync.Outcome.FORCED) {
+            throw new IOException("Transport cleanup directory durability unavailable");
+        }
+    }
+
     static Path completionPath(Path path) {
         return path.resolveSibling(path.getFileName() + COMPLETION_SUFFIX);
     }

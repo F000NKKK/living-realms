@@ -187,6 +187,64 @@ final class CitizenTransportJournalTest {
     }
 
     @Test
+    void interruptedCleanupKeepsEveryRemainingAdmissionRecoverableAndIsRetryable() throws IOException {
+        var pickup = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var deposit = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        var first = CitizenTransportSealing.intentPath(root, pickup);
+        var second = CitizenTransportSealing.intentPath(root, deposit);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        byte[] evidence = {1, 2, 3};
+        CitizenTransportJournal.sealForPublication(first, pickup, evidence, sync);
+        CitizenTransportJournal.sealForPublication(second, deposit, evidence, sync);
+        CitizenTransportJournal.sealCompletion(second, deposit, 5023,
+                CitizenTransportJournal.evidenceIdentity(evidence), sync);
+        var row = new CitizenTransportOrders.SavedOrder(deposit.order(), deposit.worker(),
+                CitizenTransportOrders.Phase.RELEASE_CONFIRMED);
+        var domain = CitizenTransportOrders.restore(CitizenTransportOrders.DEFAULT_LIMITS, java.util.List.of(row))
+                .orElseThrow();
+        var ticket = domain.current(row.order().id()).orElseThrow();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        assertThrows(IOException.class, () -> CitizenTransportJournal.cleanReleased(root, row,
+                directory -> calls.incrementAndGet() == 3 ? DirectorySync.Outcome.UNSUPPORTED
+                        : DirectorySync.Outcome.FORCED));
+        assertEquals(java.util.List.of(row), CitizenTransportRecovery.reconcile(root, domain.limits(), java.util.List.of(row)));
+        assertTrue(domain.ownsWorker(row.worker()));
+        var receipt = CitizenTransportJournal.cleanReleased(root, row, sync);
+        try (var files = Files.list(root)) {
+            assertEquals(0, files.count());
+        }
+        assertEquals(java.util.List.of(row), CitizenTransportRecovery.reconcile(root, domain.limits(), java.util.List.of(row)));
+        var foreign = CitizenTransportOrders.restore(domain.limits(), java.util.List.of(row)).orElseThrow();
+        assertFalse(foreign.retireReleased(ticket, receipt));
+        assertTrue(domain.retireReleased(ticket, receipt));
+        assertFalse(domain.retireReleased(ticket, receipt));
+        assertFalse(domain.ownsWorker(row.worker()));
+        assertTrue(domain.snapshot().isEmpty());
+        assertTrue(CitizenTransportRecovery.reconcile(root, domain.limits(), domain.snapshot()).isEmpty());
+    }
+
+    @Test
+    void cleanupValidatesAllRemainingRecordsBeforeDeletingAny() throws IOException {
+        var pickup = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var deposit = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        var first = CitizenTransportSealing.intentPath(root, pickup);
+        var second = CitizenTransportSealing.intentPath(root, deposit);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        CitizenTransportJournal.sealForPublication(first, pickup, new byte[]{1}, sync);
+        CitizenTransportJournal.sealForPublication(second, deposit, new byte[]{2}, sync);
+        var row = new CitizenTransportOrders.SavedOrder(deposit.order(), deposit.worker(),
+                CitizenTransportOrders.Phase.RELEASE_CONFIRMED);
+        var bad = CitizenTransportJournal.receiptPath(second);
+        byte[] original = Files.readAllBytes(bad);
+        original[original.length - 1] ^= 1;
+        Files.write(bad, original);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.cleanReleased(root, row, sync));
+        assertArrayEquals(new byte[]{1}, CitizenTransportJournal.loadForReview(first, pickup));
+        assertTrue(Files.exists(second));
+        assertArrayEquals(original, Files.readAllBytes(bad));
+    }
+
+    @Test
     void tornOrTamperedRecordFailsAndUnsupportedForceRetainsIntent() throws IOException {
         var path = root.resolve("intent");
         var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
