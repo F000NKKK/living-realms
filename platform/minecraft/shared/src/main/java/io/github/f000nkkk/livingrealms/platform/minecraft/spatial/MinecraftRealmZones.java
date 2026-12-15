@@ -7133,9 +7133,21 @@ public final class MinecraftRealmZones {
             return StarterShelterBlueprint.MATERIAL.namespace().equals(id.getNamespace())
                     && StarterShelterBlueprint.MATERIAL.path().equals(id.getPath());
         });
-        if (target != null) {
-            startStarterWorkshop(held.player(), job.settlement(), job.marker(), target, WorkshopTask.MINE_STONE, job.token());
+        if (target == null) return;
+        var owner = held.player();
+        var settlement = job.settlement();
+        var barrel = new MinecraftStarterWoodSurvey(owner, settlement.territory()).barrel(job.stock());
+        if (MinecraftWorkTools.forBlock(barrel, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 1).isNone()) {
+            // Craft only for a real pending extraction need, and keep the wooden
+            // bootstrap's two-log reserve. Never spend construction cobblestone.
+            if (!MinecraftStarterTools.needsStarterPickaxe(barrel)) return;
+            constructionStocks.andThen(stocks -> stocks.workshop(settlement))
+                    .filter(bench -> MinecraftStarterWorkshop.installed(owner, settlement.territory(), job.stock(), bench))
+                    .inspect(bench -> startStarterWorkshop(owner, settlement, job.marker(), bench,
+                            WorkshopTask.WOODEN_PICKAXE, job.token(), true));
+            return;
         }
+        startStarterWorkshop(owner, settlement, job.marker(), target, WorkshopTask.MINE_STONE, job.token());
     }
 
     /** One current settlement demand per live order; refresh from the authorized stock, not failed attempts. */
@@ -7146,7 +7158,8 @@ public final class MinecraftRealmZones {
         var available = inspectStarterStock(held.player(), job.settlement(), job.stock(),
                 run.selection.approval().requirements()).map(PlacementMaterialAvailability.Line::available);
         run.supplyStockObserved = available.isSome();
-        int inTransit = starterWorkshop != null && run.job.equals(starterWorkshop.supplyOrder()) ? 1 : 0;
+        int inTransit = starterWorkshop != null && run.job.equals(starterWorkshop.supplyOrder())
+                && starterWorkshop.materials() instanceof StoneMaterials ? 1 : 0;
         ConstructionSupplyDemand.reconcile(run.supplyScope, run.count - run.ordinal, available, inTransit, run.supply)
                 .ok().inspect(current -> run.supply = some(current));
     }
@@ -8592,13 +8605,25 @@ public final class MinecraftRealmZones {
                 adapter.movable(worker, settlement.id(), motion, 0) != null);
     }
 
+    private boolean supplyWorkshopTargetCurrent(StarterWorkshopOrder job, StarterSupplyQuarry quarry) {
+        if (job.materials() instanceof StoneMaterials) return quarry.area().contains(job.target());
+        return job.automaticTool() && job.materials() instanceof PickaxeMaterials
+                && constructionStocks.andThen(stocks -> stocks.workshop(job.settlement()))
+                        .isSomeAnd(job.target()::equals);
+    }
+
     private void tickStarterWorkshop() {
         var job = starterWorkshop;
         if (job == null) return;
         if (job.supplyOrder() != null && workshopPhase != WorkshopPhase.RETURNING) {
-            boolean current = build != null && job.supplyOrder().equals(build.job) && build.quarry != null;
+            var held = stagedShelters.get(job.settlement().id());
+            boolean current = build != null && job.supplyOrder().equals(build.job) && build.quarry != null
+                    && held != null && held.job().token().equals(build.job)
+                    && currentSupplyQuarry(held.job(), build.quarry)
+                    && supplyWorkshopTargetCurrent(job, build.quarry);
             boolean reserve = starterReserveCurrent(starterReserve)
-                    && job.supplyOrder().equals(starterReserve.finished().job().token());
+                    && job.supplyOrder().equals(starterReserve.finished().job().token())
+                    && supplyWorkshopTargetCurrent(job, starterReserve.quarry());
             if (!current && !reserve) {
                 finishStarterWorkshop(job, false);
                 return;
@@ -8758,6 +8783,16 @@ public final class MinecraftRealmZones {
             finishStarterWorkshop(job, placed);
         }
         if (placed) {
+            // A confirmed player-authorized installation or manual tool order
+            // designates the bench for future demand-driven replenishment.
+            if (job.materials() instanceof WorkbenchMaterial
+                    || (job.materials() instanceof PickaxeMaterials && !job.automaticTool())) {
+                constructionStocks.inspect(registry -> {
+                    if (registry.assignWorkshop(settlement, job.target()) == MinecraftConstructionStocks.Change.ASSIGNED) {
+                        registry.queueSave(activeServer);
+                    }
+                });
+            }
             if (job.materials() instanceof WorkbenchMaterial) {
                 starterToolFollowup = new StarterToolFollowup(player, settlement, job.marker(), job.stock(),
                         job.target(), uiTick + 200);
