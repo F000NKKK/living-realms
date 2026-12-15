@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.util.UUID;
 import java.util.function.BiPredicate;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Function;
 
@@ -47,7 +48,9 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     private static final int MAX_ROUTE_EDGE_OBSERVATIONS = 64;
 
     private final ServerLevel level;
-    private final ServerPlayer player;
+    private final BooleanSupplier sessionCurrent;
+    private final Predicate<BlockPoint> cellAllowed;
+    private final boolean transportOnly;
     private final MinecraftCitizenSpawnProbe probe;
     private final BiPredicate<UUID, Rest> authorized;
     private final Cuboid territory;
@@ -60,8 +63,33 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
             BiPredicate<UUID, Rest> authorized, Function<UUID, Option<CitizenAppearance>> appearances,
             Function<UUID, CitizenWardrobe.Occupation> occupations,
             CitizenArrivalFacing arrivals, CitizenEntity.FamilyLookup familyLookup) {
+        this(level, territory, authorized, appearances, occupations, arrivals, familyLookup,
+                () -> player.level() == level && !player.isSpectator() && player.mayBuild(),
+                point -> level.mayInteract(player, block(point)), false);
+        requireNonNull(player);
+    }
+
+    /**
+     * Motion-only projection adapter for an existing resident, not spawn authority.
+     * Host supplies authenticated live settlement and external protection policy.
+     */
+    static MinecraftCitizenProjection forTransportMovement(ServerLevel level, Cuboid territory,
+            BiPredicate<UUID, Rest> authorized, BooleanSupplier current,
+            Predicate<BlockPoint> cellAllowed, CitizenArrivalFacing arrivals) {
+        return new MinecraftCitizenProjection(level, territory, authorized, ignored -> none(),
+                ignored -> CitizenWardrobe.Occupation.UNASSIGNED, arrivals,
+                (visitor, settlement, citizen) -> none(), current, cellAllowed, true);
+    }
+
+    private MinecraftCitizenProjection(ServerLevel level, Cuboid territory,
+            BiPredicate<UUID, Rest> authorized, Function<UUID, Option<CitizenAppearance>> appearances,
+            Function<UUID, CitizenWardrobe.Occupation> occupations, CitizenArrivalFacing arrivals,
+            CitizenEntity.FamilyLookup familyLookup, BooleanSupplier sessionCurrent,
+            Predicate<BlockPoint> cellAllowed, boolean transportOnly) {
         this.level = requireNonNull(level);
-        this.player = requireNonNull(player);
+        this.sessionCurrent = requireNonNull(sessionCurrent);
+        this.cellAllowed = requireNonNull(cellAllowed);
+        this.transportOnly = transportOnly;
         this.authorized = requireNonNull(authorized);
         this.territory = requireNonNull(territory);
         this.appearances = requireNonNull(appearances);
@@ -72,8 +100,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     }
 
     private boolean current() {
-        return level.getServer().isSameThread() && player.level() == level
-                && !player.isSpectator() && player.mayBuild();
+        return level.getServer().isSameThread() && sessionCurrent.getAsBoolean();
     }
 
     private static BlockPos block(BlockPoint point) {
@@ -102,6 +129,10 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         if (!current()) {
             return CitizenProjectionBatch.Site.UNAVAILABLE;
         }
+        if (transportOnly && (rest.offset() != 0
+                || !MinecraftCitizenPathProbe.columnAllowed(territory, point, this::cellPermitted))) {
+            return CitizenProjectionBatch.Site.BLOCKED;
+        }
         if (!loadedNeighborhood(point)) {
             return CitizenProjectionBatch.Site.UNAVAILABLE;
         }
@@ -120,8 +151,9 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         var position = block(point);
         return observation == CitizenSpawnSearch.Observation.CANDIDATE
                 && level.getWorldBorder().isWithinBounds(position)
-                && level.mayInteract(player, position) && level.mayInteract(player, position.above())
-                && level.mayInteract(player, position.below())
+                && cellAllowed.test(point)
+                && cellAllowed.test(new BlockPoint(point.x(), point.y() + 1, point.z()))
+                && cellAllowed.test(new BlockPoint(point.x(), point.y() - 1, point.z()))
                 ? CitizenProjectionBatch.Site.READY : CitizenProjectionBatch.Site.BLOCKED;
     }
 
@@ -313,9 +345,11 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     }
 
     private boolean permittedCell(Cuboid territory, BlockPoint cell) {
-        var position = block(cell);
-        return territory.contains(cell) && level.getWorldBorder().isWithinBounds(position)
-                && level.mayInteract(player, position);
+        return territory.contains(cell) && cellPermitted(cell);
+    }
+
+    private boolean cellPermitted(BlockPoint cell) {
+        return level.getWorldBorder().isWithinBounds(block(cell)) && cellAllowed.test(cell);
     }
 
     private boolean permittedExtent(Cuboid territory, AABB extent) {
@@ -446,7 +480,8 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     CitizenEntity movable(UUID citizen, UUID settlement, CitizenStepMotion motion, int tick) {
         var from = motion.startRest();
         var expected = motion.sample(tick).ok().toOptional().orElseThrow();
-        if (!current() || !authorized.test(citizen, from)) {
+        if (!current() || (transportOnly && (motion.scaffold() || motion.terrain()))
+                || !authorized.test(citizen, from)) {
             return null;
         }
         var existing = level.getEntityInAnyDimension(citizen);
@@ -474,7 +509,8 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         var start = relative(box, current, motion.startRest().feet());
         var end = relative(box, current, motion.endRest().feet());
         var swept = start.minmax(end);
-        return level.noCollision(projection, swept)
+        return (!transportOnly || permittedExtent(territory, swept))
+                && level.noCollision(projection, swept)
                 && level.getEntities(projection, swept, candidate -> !(candidate instanceof ItemEntity)).isEmpty();
     }
 
@@ -489,7 +525,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     void refreshAppearance(CitizenEntity entity, UUID settlement, Rest rest) {
         var point = rest.point();
         UUID citizen = entity.getUUID();
-        if (!current() || !authorized.test(citizen, rest)
+        if (transportOnly || !current() || !authorized.test(citizen, rest)
                 || identity(citizen, settlement, rest) != CitizenProjectionBatch.Identity.MATCHING
                 || site(settlement, rest) != CitizenProjectionBatch.Site.READY) return;
         appearances.apply(citizen).inspect(appearance -> {
@@ -519,7 +555,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     /** Propose a loaded replacement only after the recorded pose is confirmed to be blocked. */
     Option<Rest> recoveryRest(UUID citizen, UUID settlement, Rest expected, CitizenEntity existing,
             Predicate<BlockPoint> occupied) {
-        if (!ExperimentalFeatures.enabled() || !current() || !authorized.test(citizen, expected)) return none();
+        if (transportOnly || !ExperimentalFeatures.enabled() || !current() || !authorized.test(citizen, expected)) return none();
         var originalSite = site(settlement, expected);
         if (originalSite == CitizenProjectionBatch.Site.UNAVAILABLE) return none();
         var body = existing == null ? prepareProjection(citizen, settlement, expected.point()) : existing;
@@ -582,7 +618,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     @Override
     public boolean createIfAbsent(UUID citizen, UUID settlement, Rest rest) {
         var point = rest.point();
-        if (!current() || !authorized.test(citizen, rest)
+        if (transportOnly || !current() || !authorized.test(citizen, rest)
                 || identity(citizen, settlement, rest) != CitizenProjectionBatch.Identity.ABSENT
                 || site(settlement, rest) != CitizenProjectionBatch.Site.READY) {
             return false;
