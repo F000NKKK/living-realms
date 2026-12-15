@@ -117,8 +117,10 @@ public final class CitizenSkillStorage {
         if (amount == 0) return ok(current);
         var education = new CitizenEducationStorage(storage, catalog);
         var previous = education.profile(reference).unwrapOr(CitizenEducation.EMPTY);
+        // experience() already caps the positive award at LEARNING_CAP - current XP.
+        // If recorded instruction does not exceed current XP, the new evidence
+        // therefore cannot exceed LEARNING_CAP either.
         if (previous.taughtExperience(trade) > current.experience(trade)
-                || previous.taughtExperience(trade) + amount > CitizenMentorship.LEARNING_CAP
                 || previous.completedLessons(trade) >= CitizenEducation.MAX_LESSONS_PER_TRADE) return err(Admission.CONFLICT);
         var updatedEvidence = previous.recordLesson(trade, amount);
         var updatedSkills = current.gain(trade, amount);
