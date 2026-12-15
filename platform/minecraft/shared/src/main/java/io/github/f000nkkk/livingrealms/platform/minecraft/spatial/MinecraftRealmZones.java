@@ -293,6 +293,7 @@ public final class MinecraftRealmZones {
     private static final long TRANSPORT_SEALING_BYTES = 64L * 1024 * 1024;
     private static final int TRANSPORT_RETIREMENT_INTERVAL_TICKS = 20;
     private MinecraftTransportArchive transportArchive;
+    private MinecraftTransportRecoveryLane transportRecovery;
     private MinecraftTransportRetirementLane transportRetirement;
     private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportRoutes transportRoutes;
     private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportTransfers transportTransfers;
@@ -843,6 +844,7 @@ public final class MinecraftRealmZones {
             if (transportOrders != null) {
                 transportRoutes = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportRoutes(transportOrders);
                 transportTransfers = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportTransfers(transportOrders);
+                transportRecovery = new MinecraftTransportRecoveryLane(transportOrders);
                 transportSealing = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing(
                         transportOrders.limits(), worldBudget.child(TRANSPORT_SEALING_BYTES), host.directorySync(),
                         server.getWorldPath(LevelResource.ROOT));
@@ -925,6 +927,7 @@ public final class MinecraftRealmZones {
             if (transportAuthority instanceof MinecraftPrivateTransportAuthority authority && transportOrders != null) {
                 authority.maintain(transportOrders, 16);
             }
+            tickTransportRecovery(server);
             tickTransportAdmission(server);
             // Share the existing search slot; leave alternating ticks to legacy work.
             if (transportRoutes != null && transportRoutes.tick(uiTick,
@@ -1097,6 +1100,22 @@ public final class MinecraftRealmZones {
         }
     }
 
+    private void tickTransportRecovery(MinecraftServer server) {
+        if (transportRecovery == null || server != activeServer || transportSealing == null
+                || transportRoutes == null || transportTransfers == null) return;
+        try {
+            transportRecovery.poll(8, order -> transportScope(server, order), this::requestSave, this::transportFailure);
+            if (uiTick % 20 == 1) transportRecovery.begin(transportSealing,
+                    order -> transportScope(server, order), this::transportFailure);
+            if (uiTick % 8 != 2 || lastCitizenPathTick == uiTick || settlements.isDirty() || citizens.isDirty()) return;
+            if (transportRecovery.resume(citizens, transportRoutes, transportTransfers, transportSealing,
+                    citizenMotionReservations, citizenArrivalFacing, order -> transportScope(server, order),
+                    activeWorldBudget, this::requestSave, this::transportFailure)) lastCitizenPathTick = uiTick;
+        } catch (RuntimeException failure) {
+            transportFailure(failure);
+        }
+    }
+
     private void transportFailure(RuntimeException failure) {
         if (diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
             LOGGER.error("Living Realms transport admission or execution failed; custody retained", failure);
@@ -1147,6 +1166,7 @@ public final class MinecraftRealmZones {
         try {
             if (transportRoutes != null) transportRoutes.close();
             if (transportTransfers != null) transportTransfers.close();
+            if (transportRecovery != null) transportRecovery.close();
             if (transportRetirement != null) transportRetirement.close();
             if (transportSealing != null) transportSealing.close();
             // Unconsumed publication holds snapshot as UNCERTAIN, never as retryable work.
@@ -1171,7 +1191,7 @@ public final class MinecraftRealmZones {
                 var samples = sampleCapture;
                 var storage = activeStorageSurvey == null ? null : activeStorageSurvey.discovery();
                 var sealing = transportSealing; var retirement = transportRetirement;
-                var transfers = transportTransfers; var routes = transportRoutes) {
+                var recovery = transportRecovery; var transfers = transportTransfers; var routes = transportRoutes) {
             // Release storage discovery -> sample capture -> citizens -> settlements -> world session -> LRMS ingress.
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
@@ -1182,6 +1202,7 @@ public final class MinecraftRealmZones {
             transportRetirement = null;
             transportRoutes = null;
             transportTransfers = null;
+            transportRecovery = null;
             transportOrders = null;
             if (transportAuthority instanceof MinecraftPrivateTransportAuthority authority) authority.clear();
             transportArchive = null;

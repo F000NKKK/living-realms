@@ -296,6 +296,11 @@ public final class CitizenEntity extends PathfinderMob {
         return java.util.Optional.of(new TransportReview(this, ticket, selected, sealing, accepted));
     }
 
+    /** Owner-side cancellation of a read-only review; detached I/O drains in the sealing service. */
+    public void abandonTransportReview(TransportReview review) {
+        if (review.worker == this) review.sealing.abandonReview(review.review);
+    }
+
     /** Host may drain a review after authorization is lost, without inspecting either inventory. */
     public TransportReviewState finishTransportReview(
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,

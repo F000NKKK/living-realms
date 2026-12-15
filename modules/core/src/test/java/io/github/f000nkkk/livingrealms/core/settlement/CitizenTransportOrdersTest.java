@@ -85,6 +85,35 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void recoveryAndCarryingIndexesRotateWithoutRevivingStaleTickets() {
+        var orders = new CitizenTransportOrders();
+        var a = order(1, 0, 1, NORMAL);
+        var b = order(2, 2, 3, NORMAL);
+        assertTrue(orders.submit(a));
+        assertTrue(orders.submit(b));
+        var one = orders.assign(a.id(), id(90), 3, 3, 3).orElseThrow();
+        var two = orders.assign(b.id(), id(91), 3, 3, 3).orElseThrow();
+        var publication = orders.holdPublication(one, CitizenTransportOrders.Transfer.PICKUP).orElseThrow();
+        assertTrue(orders.abandonPublication(publication));
+        assertTrue(orders.uncertain(two));
+        var uncertain = orders.nextReviewCandidate().orElseThrow();
+        assertEquals(a, uncertain.order());
+        assertEquals(b, orders.nextReviewCandidate().orElseThrow().order());
+        assertSame(uncertain, orders.nextReviewCandidate().orElseThrow());
+        var selection = orders.recoverySelection(uncertain).orElseThrow();
+        var carrying = orders.recoverConfirmedPickup(uncertain, selection).orElseThrow();
+        assertEquals(b, orders.nextReviewCandidate().orElseThrow().order());
+        assertTrue(orders.recoverConfirmedPickup(uncertain, selection).isEmpty());
+        for (int i = 0; i < 4; i++) {
+            var probe = orders.nextCarryingProbe(3).orElseThrow();
+            assertSame(carrying, probe.ticket());
+            assertEquals(i % 3, probe.variant());
+        }
+        assertTrue(orders.interrupt(carrying));
+        assertTrue(orders.nextCarryingProbe(3).isEmpty());
+    }
+
+    @Test
     void queuedAdmissionSignalTracksAssignmentRequeueAndCancellation() {
         var orders = new CitizenTransportOrders();
         assertFalse(orders.hasQueued());

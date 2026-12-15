@@ -78,6 +78,8 @@ public final class CitizenTransportOrders {
     private final ScopedWorkQuota.Limits limits;
     private final Set<UUID> publishing = new HashSet<>();
     private final LinkedHashSet<UUID> releasedOrders = new LinkedHashSet<>();
+    private final LinkedHashSet<UUID> reviewOrders = new LinkedHashSet<>();
+    private final LinkedHashMap<UUID, Integer> carryingProbes = new LinkedHashMap<>();
     private final EnumMap<Priority, LinkedHashSet<UUID>> queuedOrders = new EnumMap<>(Priority.class);
     // Weighted round robin: urgent gets more turns, but normal and low never starve.
     private static final List<Priority> DISPATCH_TURNS = List.of(
@@ -315,6 +317,28 @@ public final class CitizenTransportOrders {
         return Optional.of(new DispatchProbe(ticket, (int) (cursor % residents), (int) (cursor / residents)));
     }
 
+    /** One bounded recovery observation; the selected direction remains independent of disk content. */
+    public synchronized Optional<Ticket> nextReviewCandidate() {
+        var cursor = reviewOrders.iterator();
+        if (!cursor.hasNext()) return Optional.empty();
+        var id = cursor.next();
+        cursor.remove();
+        reviewOrders.add(id);
+        return Optional.of(entries.get(id));
+    }
+
+    public record CarryingProbe(Ticket ticket, int variant) {}
+
+    /** One fair carrying-route continuation candidate; no full-domain scan or new pickup. */
+    public synchronized Optional<CarryingProbe> nextCarryingProbe(int variants) {
+        if (variants < 1) throw new IllegalArgumentException("Invalid carrying variants");
+        var entry = carryingProbes.pollFirstEntry();
+        if (entry == null) return Optional.empty();
+        int variant = entry.getValue() % variants;
+        carryingProbes.put(entry.getKey(), (variant + 1) % variants);
+        return Optional.of(new CarryingProbe(entries.get(entry.getKey()), variant));
+    }
+
     /** One fair retirement candidate, without a world scan or snapshot allocation. */
     public synchronized Optional<Ticket> nextReleasedCandidate() {
         var cursor = releasedOrders.iterator();
@@ -347,6 +371,8 @@ public final class CitizenTransportOrders {
         var order = ticket.order();
         entries.remove(order.id());
         releasedOrders.remove(order.id());
+        reviewOrders.remove(order.id());
+        carryingProbes.remove(order.id());
         queuedOrders.get(order.priority()).remove(order.id());
         dispatchProbes.remove(order.id());
         var key = scope(order);
@@ -398,6 +424,10 @@ public final class CitizenTransportOrders {
         if (phase == Phase.QUEUED) queuedOrders.get(previous.order().priority()).add(previous.order().id());
         if (previous.phase() == Phase.RELEASE_CONFIRMED) releasedOrders.remove(previous.order().id());
         if (phase == Phase.RELEASE_CONFIRMED) releasedOrders.add(previous.order().id());
+        if (previous.phase() == Phase.UNCERTAIN) reviewOrders.remove(previous.order().id());
+        if (phase == Phase.UNCERTAIN) reviewOrders.add(previous.order().id());
+        if (previous.phase() == Phase.CARRYING) carryingProbes.remove(previous.order().id());
+        if (phase == Phase.CARRYING) carryingProbes.put(previous.order().id(), 0);
         revision++;
         return next;
     }

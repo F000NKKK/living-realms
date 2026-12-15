@@ -66,6 +66,11 @@ public final class CitizenTransportTransfers implements AutoCloseable {
         }
     }
 
+    public boolean owns(UUID worker) {
+        checkOwner();
+        return active.containsKey(worker);
+    }
+
     /** At most limit distinct resident handles per tick; waiting I/O cannot block others. */
     public void tick(int limit) {
         checkOwner();
