@@ -707,7 +707,7 @@ public final class MinecraftRealmZones {
     /** Bounded transient motion with a corridor lease; owner thread only. */
     private record ActiveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenEntity projection, CitizenStepMotion motion, int tick,
-            CitizenMotionReservations.Lease lease, boolean idle) {}
+            CitizenMotionReservations.Lease lease, boolean idle, boolean passiveLife) {}
     private long uiDeliverySequence;
     private long lastShelterRouteCheck = Long.MIN_VALUE;
     private RealmOverlayRenderer overlay;
@@ -2979,7 +2979,8 @@ public final class MinecraftRealmZones {
                 continue;
             }
             var ownerPos = player.blockPosition();
-            if (!route.settlement().territory().contains(new BlockPoint(ownerPos.getX(), ownerPos.getY(), ownerPos.getZ()))) {
+            if (!route.settlement().territory().contains(new BlockPoint(ownerPos.getX(), ownerPos.getY(), ownerPos.getZ()))
+                    && !(route.home() != null && residentLifeScope(player, route.settlement()))) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 if (route.notifyOwner()) settlementFeedback(player, "walk_stopped");
                 continue;
@@ -3128,7 +3129,8 @@ public final class MinecraftRealmZones {
             SettlementRegistry.Settlement settlement, BlockPoint anchor, CitizenPosition.State state, BlockPoint goal,
             Set<BlockPoint> occupied, boolean construction) {
         var rest = state.rest().toOptional().orElseThrow();
-        var adapter = citizenProjectionAdapter(player, settlement, anchor);
+        var adapter = citizenProjectionAdapter(player, settlement, anchor, false,
+                homeRoute(state.identity().citizen()));
         var blocked = new HashSet<>(occupied);
         addStudySeats(settlement.dimension(), state.identity().citizen(), blocked);
         var walk = new MinecraftCitizenPathProbe(player.level(), player, blocked);
@@ -3174,7 +3176,7 @@ public final class MinecraftRealmZones {
             return notifyOwner ? settlementFeedback(player, "step_arrived") : 0;
         }
         var citizen = state.identity().citizen();
-        var adapter = citizenProjectionAdapter(player, settlement, anchor);
+        var adapter = citizenProjectionAdapter(player, settlement, anchor, false, homeRoute(citizen));
         var next = route.next();
         var planned = start.x() == next.x() && start.z() == next.z()
                 ? adapter.scaffoldMotion(state.rest().toOptional().orElseThrow(), next)
@@ -3209,7 +3211,7 @@ public final class MinecraftRealmZones {
                     reservation.err().toOptional().orElseThrow().toString()) : 0;
         }
         activeCitizenSteps.put(citizen, new ActiveCitizenStep(player, settlement, anchor, citizen,
-                projection, motion, 0, reservation.ok().toOptional().orElseThrow(), idle));
+                projection, motion, 0, reservation.ok().toOptional().orElseThrow(), idle, idle || homeRoute(citizen)));
         projection.beginStepVisual(motion);
         return 1;
     }
@@ -3234,7 +3236,7 @@ public final class MinecraftRealmZones {
                     || !dimension(player.level()).equals(active.settlement().dimension())) {
                 return;
             }
-            var adapter = citizenProjectionAdapter(player, active.settlement(), active.anchor(), true);
+            var adapter = citizenProjectionAdapter(player, active.settlement(), active.anchor(), true, active.passiveLife());
             var projection = adapter.movable(active.citizen(), active.settlement().id(), active.motion(), active.tick());
             if (projection != active.projection()) {
                 blockedBeforeCommit = projection == null;
@@ -3270,7 +3272,7 @@ public final class MinecraftRealmZones {
                 citizenArrivalFacing.remember(active.citizen(), active.settlement().id(), active.motion().end(), yaw);
             } else {
                 activeCitizenSteps.put(active.citizen(), new ActiveCitizenStep(player, active.settlement(), active.anchor(),
-                        active.citizen(), projection, active.motion(), nextTick, active.lease(), active.idle()));
+                        active.citizen(), projection, active.motion(), nextTick, active.lease(), active.idle(), active.passiveLife()));
                 renewed = true;
             }
         } catch (RuntimeException failure) {
@@ -3329,7 +3331,7 @@ public final class MinecraftRealmZones {
                 || !dimension(player.level()).equals(active.settlement().dimension())) {
             return;
         }
-        var adapter = citizenProjectionAdapter(player, active.settlement(), active.anchor(), true);
+        var adapter = citizenProjectionAdapter(player, active.settlement(), active.anchor(), true, active.passiveLife());
         var rest = active.motion().startRest();
         if (adapter.canSettleInPlace(entity, active.settlement().id(), rest, rest)) {
             MinecraftCitizenProjection.settleInPlace(entity, rest);
@@ -3343,21 +3345,48 @@ public final class MinecraftRealmZones {
         return citizenProjectionAdapter(player, value, anchor, false);
     }
 
+    private boolean homeRoute(UUID citizen) {
+        var route = activeCitizenRoutes.get(citizen);
+        return route != null && route.home() != null;
+    }
+
+    private boolean ownerInSettlement(ServerPlayer player, SettlementRegistry.Settlement value) {
+        var pos = player.blockPosition();
+        return settlements.at(dimension(player.level()), new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
+                .isSomeAnd(value::equals);
+    }
+
+    /**
+     * Passive resident life only. Outside the settlement, require the trusted
+     * unpublished integrated-world policy, the authenticated founder and the
+     * same dimension. Native per-cell permission and loaded-terrain checks remain.
+     */
+    private boolean residentLifeScope(ServerPlayer player, SettlementRegistry.Settlement value) {
+        if (!currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
+                || !player.getUUID().equals(value.founder()) || !dimension(player.level()).equals(value.dimension()))
+            return false;
+        return CitizenIdleRoam.permitsLife(true, ownerInSettlement(player, value), privateScaffoldOwner(player));
+    }
+
     private MinecraftCitizenProjection citizenProjectionAdapter(ServerPlayer player,
             SettlementRegistry.Settlement value, BlockPoint anchor, boolean inFlight) {
+        return citizenProjectionAdapter(player, value, anchor, inFlight, false);
+    }
+
+    private MinecraftCitizenProjection citizenProjectionAdapter(ServerPlayer player,
+            SettlementRegistry.Settlement value, BlockPoint anchor, boolean inFlight, boolean passiveLife) {
         var level = player.level();
         return new MinecraftCitizenProjection(level, player, value.territory(), (citizen, rest) -> {
             if (!currentUiPlayer(player) || player.level() != level || settlements.isDirty()
                     || (!inFlight && citizens.isDirty())) {
                 return false;
             }
-            var pos = player.blockPosition();
-            if (!settlements.at(dimension(level), new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
-                    .isSomeAnd(value::equals)) {
+            if (passiveLife ? !residentLifeScope(player, value) : !ownerInSettlement(player, value)) {
                 return false;
             }
             var members = settlements.ownedPolityMembers(player.getUUID());
-            if (members.isEmpty() || !foundingMarkerAvailable(player, anchor, members.getFirst().id().equals(value.id()))) {
+            if (members.isEmpty() || !settlements.markerAt(value.dimension(), anchor).isSomeAnd(value::equals)
+                    || !foundingMarkerAvailable(player, anchor, members.getFirst().id().equals(value.id()))) {
                 return false;
             }
             return citizens.matchesRest(value.id(), citizen, rest);
@@ -3874,21 +3903,21 @@ public final class MinecraftRealmZones {
                     || !dimension(player.level()).equals(value.dimension())) {
                 return;
             }
-            var pos = player.blockPosition();
-            if (!value.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))) {
-                return;
-            }
+            boolean ownerLocal = ownerInSettlement(player, value);
+            if (!residentLifeScope(player, value)) return;
             var members = settlements.ownedPolityMembers(player.getUUID());
             for (var member : members) {
                 if (member.id().equals(value.id()) && foundingMarkerAvailable(player, member.anchor(),
                         members.getFirst().id().equals(value.id()))) {
                     if (candidate.state().position().isNone()) {
-                        placeWaitingCitizens(player, value.id(), member.anchor());
+                        if (ownerLocal) placeWaitingCitizens(player, value.id(), member.anchor());
                         return; // Projection waits for the logical placement checkpoint.
                     }
-                    autoStaffSchool(value, member.anchor(), candidate.state());
-                    autoEnrollSchoolPupil(value, member.anchor(), candidate.state());
-                    var adapter = citizenProjectionAdapter(player, value, member.anchor());
+                    if (ownerLocal) {
+                        autoStaffSchool(value, member.anchor(), candidate.state());
+                        autoEnrollSchoolPupil(value, member.anchor(), candidate.state());
+                    }
+                    var adapter = citizenProjectionAdapter(player, value, member.anchor(), false, true);
                     var rest = candidate.state().rest().toOptional().orElseThrow();
                     if (existing instanceof CitizenEntity projection) {
                         var site = adapter.site(value.id(), rest);
@@ -3901,8 +3930,8 @@ public final class MinecraftRealmZones {
                             }
                             adapter.refreshAppearance(projection, value.id(), rest);
                             syncMealCarryVisual(projection, value.id());
-                            if (offerMealRecovery(player, value, member.anchor(), candidate.state(), projection, rest)) return;
-                            if (offerCargoRecovery(player, value, member.anchor(), candidate.state(), projection, rest)) return;
+                            if (ownerLocal && offerMealRecovery(player, value, member.anchor(), candidate.state(), projection, rest)) return;
+                            if (ownerLocal && offerCargoRecovery(player, value, member.anchor(), candidate.state(), projection, rest)) return;
                             ready.add(new PendingIdleStep(player, candidate, member.anchor(),
                                     members.getFirst().id().equals(value.id()), projection));
                         }
@@ -3924,7 +3953,7 @@ public final class MinecraftRealmZones {
                     ready, this::mealPriorityDebt, mealAdmissionPhase);
             for (var offer : ordered) {
                 if (lastCitizenPathTick == uiTick || citizens.isDirty() || settlements.isDirty()) break;
-                if (!liveProjectionOffer(offer)) continue;
+                if (!liveProjectionOffer(offer) || !ownerInSettlement(offer.player(), offer.candidate().settlement())) continue;
                 var candidate = offer.candidate();
                 if (offerMealVisit(offer.player(), candidate.settlement(), offer.anchor(), candidate.state(),
                         offer.projection(), candidate.state().rest().toOptional().orElseThrow())) {
@@ -3937,8 +3966,10 @@ public final class MinecraftRealmZones {
         for (var offer : ready) {
             if (offer == admittedMeal || citizens.isDirty() || settlements.isDirty() || !liveProjectionOffer(offer)) continue;
             var candidate = offer.candidate();
-            tryStartLesson(offer.player(), candidate.settlement(), offer.anchor(), candidate.state(),
-                    offer.projection(), candidate.state().rest().toOptional().orElseThrow());
+            if (ownerInSettlement(offer.player(), candidate.settlement())) {
+                tryStartLesson(offer.player(), candidate.settlement(), offer.anchor(), candidate.state(),
+                        offer.projection(), candidate.state().rest().toOptional().orElseThrow());
+            }
             offerIdleCitizenStep(offer.player(), candidate, offer.anchor(), offer.capital(), offer.projection());
         }
     }
@@ -4406,8 +4437,7 @@ public final class MinecraftRealmZones {
                 || !projection.belongsToProjection(settlement.id())
                 || !state.rest().isSomeAnd(rest -> MinecraftCitizenProjection.atFeet(projection, rest.feet()))
                 || !canRoamNow(state, projection)) return;
-        var ownerPosition = player.blockPosition();
-        if (!settlement.territory().contains(new BlockPoint(ownerPosition.getX(), ownerPosition.getY(), ownerPosition.getZ()))) return;
+        if (!residentLifeScope(player, settlement)) return;
         var anchor = offer.anchor();
         var citizen = state.identity().citizen();
         // A teacher at school stays available. Outside, ordinary local roaming
@@ -4421,7 +4451,7 @@ public final class MinecraftRealmZones {
         if (CitizenIdleRoam.socialTurn(citizen, uiTick, night) && !schoolDuty(citizen)
                 && offerIdleGreeting(player, settlement, projection)) return;
         lastCitizenPathTick = uiTick;
-        var adapter = citizenProjectionAdapter(player, settlement, anchor);
+        var adapter = citizenProjectionAdapter(player, settlement, anchor, false, true);
         var start = state.position().toOptional().orElseThrow();
         var residents = citizens.positionedCitizens(settlement.id());
         var occupied = occupiedRouteCells(residents, citizen, start);
@@ -4556,7 +4586,8 @@ public final class MinecraftRealmZones {
             var settlement = settlements.at(candidate.bed().dimension(), candidate.bed().head()).toOptional().orElse(null);
             var owner = settlement == null ? null : server.getPlayerList().getPlayer(settlement.founder());
             valid = settlement != null && owner != null && resident.belongsToProjection(settlement.id())
-                    && owner.level() == resident.level() && !busyForWork(id) && !activeCitizenSteps.containsKey(id)
+                    && owner.level() == resident.level() && residentLifeScope(owner, settlement)
+                    && !busyForWork(id) && !activeCitizenSteps.containsKey(id)
                     && citizens.rest(id).isSomeAnd(rest -> rest.point().equals(candidate.stance())
                             && MinecraftCitizenProjection.atFeet(resident, rest.feet()))
                     && completedHomes instanceof Some<MinecraftHomes>(var homes)

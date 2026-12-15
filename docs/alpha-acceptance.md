@@ -41,9 +41,11 @@ the first playable-alpha gate.
 - Generic transport is not yet a verified autonomous gameplay loop; do not make
   it a required alpha dependency until completion, recovery and custody release
   have passed native tests.
-- Work and projection paths still depend on the founder's presence and location
-  in several places. Verify normal play when moving away and returning; no
-  technical player intervention is acceptable.
+- Passive projection reconciliation, idle walking and home visits now permit
+  the authenticated owner to leave the settlement in the trusted private Fabric
+  world while remaining online in the same dimension. Test with loaded chunks,
+  returning, and world publication; work and food admission remain local.
+  Offline/cross-dimension independence and automatic production remain blockers.
 - Night rest now reads the native dimension daylight clock rather than the
   session tick. Verify ordinary sunrise, sleep skip, save/reload and paused
   daylight in game; fixed-time/no-skylight dimensions do not schedule night visits.

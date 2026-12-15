@@ -17,6 +17,17 @@ final class CitizenIdleRoamTest {
     private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(-32, 0, -32), new BlockPoint(32, 319, 32));
 
     @Test
+    void passiveLifeOutsideTerritoryRequiresAuthenticatedPrivateOwner() {
+        for (boolean owner : new boolean[]{false, true}) {
+            for (boolean local : new boolean[]{false, true}) {
+                for (boolean trusted : new boolean[]{false, true}) {
+                    assertEquals(owner && (local || trusted), CitizenIdleRoam.permitsLife(owner, local, trusted));
+                }
+            }
+        }
+    }
+
+    @Test
     void ordinaryIdleEligibilityRequiresStableRestAndFreeWorker() {
         assertTrue(CitizenIdleRoam.eligible(0, true, false));
         assertFalse(CitizenIdleRoam.eligible(0, true, true));

@@ -30,6 +30,12 @@ public final class CitizenIdleRoam {
         return restOffset == 0 && projectionReady && !busy;
     }
 
+    /** Remote passive life is allowed only with authenticated private-world policy.
+     * This is not permission to change blocks, withdraw stock or admit work. */
+    public static boolean permitsLife(boolean authenticatedOwner, boolean ownerLocal, boolean trustedPrivateWorld) {
+        return authenticatedOwner && (ownerLocal || trustedPrivateWorld);
+    }
+
     /** Positive phase offset inside the bounded projection turn, not a world query. */
     public static int startDelay(UUID citizen, long projectionTurn) {
         return MIN_START_DELAY + sample(citizen, projectionTurn, MAX_START_DELAY - MIN_START_DELAY + 1);
