@@ -53,6 +53,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpatialPool;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
@@ -172,9 +173,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             var arena = scope.allocateArena(Math.multiplyExact(config.partitions(), 64));
             if (arena.isErr()) throw new IOException("Cannot allocate world citizen partition registry: "
                     + arena.err().toOptional().orElseThrow());
-            var allocated = PartitionRegistry.allocate(arena.ok().toOptional().orElseThrow(), config.partitions());
-            if (allocated.isErr()) throw new IOException("Cannot initialize citizen partition registry");
-            var registry = allocated.ok().toOptional().orElseThrow();
+            var registry = initializeRegistry(arena.ok().toOptional().orElseThrow(), config.partitions());
             Result<CitizenSpatialPool.ActiveCheckpoint, CitizenSpatialPool.RestoreFailure> restored;
             boolean missing = false;
             try {
@@ -209,6 +208,13 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         } finally {
             if (!committed) scope.close();
         }
+    }
+
+    /** Translate a real LRMS registry allocation refusal at the platform boundary. */
+    static PartitionRegistry initializeRegistry(ArenaStorage arena, int partitions) throws IOException {
+        var allocated = PartitionRegistry.allocate(arena, partitions);
+        if (allocated.isErr()) throw new IOException("Cannot initialize citizen partition registry");
+        return allocated.ok().toOptional().orElseThrow();
     }
 
     private void checkOpen() {
@@ -293,10 +299,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         int missing = 0;
         for (int i = 0; i < CitizenLifeProfile.FOUNDER_COUNT; i++) {
             var id = CitizenWorldContracts.initialIdentity(settlement, i);
-            var existing = active.pool().identity(id);
-            if (existing.isSomeAnd(identity -> !settlement.equals(identity.settlement()))
-                    || active.demography().reserves(id)) return err(CrewAdmission.IDENTITY_CONFLICT);
-            if (existing.isNone()) missing++;
+            if (founderIdentityConflict(settlement, id)) return err(CrewAdmission.IDENTITY_CONFLICT);
+            if (referenceFor(id).isNone()) missing++;
         }
         if (missing > availableAdmissionSlots()) return err(CrewAdmission.CAPACITY);
         if (missing != 0) releaseDemographicSnapshot();
@@ -324,6 +328,13 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             }
         }
         return ok(CitizenLifeProfile.FOUNDER_COUNT);
+    }
+
+    /** Validate a proposed founder identity against the actual resident and pending-birth indexes. */
+    boolean founderIdentityConflict(UUID settlement, UUID id) {
+        checkOpen();
+        return active.pool().identity(id).isSomeAnd(identity -> !settlement.equals(identity.settlement()))
+                || active.demography().reserves(id);
     }
 
     /** A repair can commit individual components on an existing row; a new row
@@ -820,7 +831,10 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         return active.demography().schedule(active.pool(), event).map(scheduled -> {
             var facts = cachedFamilyFacts;
             int pending = pendingBirths();
-            if (facts != null && facts.pendingCount() == pending - 1) {
+            // The mutation guard excludes delivery callbacks. Every completed
+            // or interrupted delivery retires stale facts before scheduling can
+            // resume; a retained index therefore represents the pre-insertion queue.
+            if (facts != null) {
                 // Insertion adds evidence only. Repeated links are idempotent;
                 // a conflict excludes the vertex and all of its partners,
                 // independent of which partner was encountered first.
@@ -1120,8 +1134,13 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                 || projectionOrder.size() != observedCount || count() != observedCount) {
             return java.util.Optional.empty();
         }
-        var state = projectionState(projectionOrder.get(index));
-        var settlement = settlements.registry().find(state.identity().settlement()).toOptional().orElse(null);
+        return resolveTransportCandidate(settlements.registry(), projectionState(projectionOrder.get(index)));
+    }
+
+    /** Resolve detached transport state against the supplied authoritative settlement registry. */
+    static java.util.Optional<ProjectionCandidate> resolveTransportCandidate(
+            SettlementRegistry registry, CitizenPosition.State state) {
+        var settlement = registry.find(state.identity().settlement()).toOptional().orElse(null);
         return settlement == null ? java.util.Optional.empty()
                 : java.util.Optional.of(new ProjectionCandidate(settlement, state));
     }

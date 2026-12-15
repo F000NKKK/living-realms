@@ -73,6 +73,72 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void registryInitializationTranslatesActualArenaExhaustionAndAllowsRetry() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(512);
+            try (var scope = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
+                var arena = scope.allocateArena(128).ok().toOptional().orElseThrow();
+                var failure = assertThrows(IOException.class,
+                        () -> WorldSpatialCitizenSession.initializeRegistry(arena, 100));
+                assertEquals("Cannot initialize citizen partition registry", failure.getMessage());
+                assertEquals(0, arena.usedBytes());
+                var registry = WorldSpatialCitizenSession.initializeRegistry(arena, 2);
+                assertEquals(2, registry.capacity());
+                assertEquals(0, registry.size());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void liveFounderReservationsAndForeignTransportRegistryRejectWithoutMutation() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("identity-boundaries-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var foreign = new UUID(7, 7);
+                var unassigned = new UUID(8, 8);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    var event = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                    assertTrue(session.checkpoint());
+                    assertFalse(session.founderIdentityConflict(HOME, mother));
+                    assertTrue(session.founderIdentityConflict(foreign, mother));
+                    assertFalse(session.founderIdentityConflict(HOME, unassigned));
+                    assertTrue(session.founderIdentityConflict(HOME, event.id()));
+                    assertEquals(4, session.count());
+                    assertEquals(1, session.pendingBirths());
+                    var detached = session.projectionBatch(0, 4).candidates().getFirst();
+                    try (var other = WorldSettlementSession.open(
+                            directory.resolve("foreign-registry-" + backend + ".lrzn"),
+                            Map.of(WORLD, new Cuboid(new BlockPoint(-100, -64, -100),
+                                    new BlockPoint(100, 319, 100))), 1, budget)) {
+                        assertTrue(other.found(foreign, MOTHER, WORLD, CENTER).isOk());
+                        assertTrue(WorldSpatialCitizenSession.resolveTransportCandidate(other.registry(),
+                                detached.state()).isEmpty());
+                        assertEquals(java.util.Optional.of(detached),
+                                WorldSpatialCitizenSession.resolveTransportCandidate(settlements.registry(), detached.state()));
+                    }
+                    assertFalse(session.isDirty());
+                    assertEquals(4, session.count());
+                    assertEquals(1, session.pendingBirths());
+                    assertTrue(session.referenceFor(event.id()).isNone());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(4, session.count());
+                    assertEquals(1, session.pendingBirths());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void missingWorldInitializesAndPendingMigrationSurvivesCheckpoint() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
