@@ -189,7 +189,7 @@ public final class CitizenTravelPlanning implements AutoCloseable {
                 else search.snapshot.close();
             } catch (RuntimeException error) {
                 if (failure == null) failure = error;
-                else failure.addSuppressed(error);
+                else if (failure != error) failure.addSuppressed(error);
             }
         }
         active.clear();

@@ -336,6 +336,28 @@ final class CitizenTravelPlanningTest {
         assertEquals(0, memory.reservedBytes());
     }
 
+    @Test
+    void shutdownPreservesTheOriginalFailureSharedByTwoWorkers() throws Exception {
+        var owner = Thread.currentThread();
+        var queue = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        var shared = new java.util.concurrent.CompletionException(
+                new IllegalStateException("shared worker failure"));
+        var planning = new CitizenTravelPlanning(queue::add, () -> {
+            if (Thread.currentThread() != owner) throw shared;
+            return 0L;
+        });
+        assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+        assertTrue(planning.pulse(SECOND, task, TERRITORY, memory, p -> true).waiting());
+        assertEquals(2, queue.size());
+        while (!queue.isEmpty()) Thread.ofVirtual().start(queue.remove()).join();
+        assertSame(shared, assertThrows(java.util.concurrent.CompletionException.class, planning::close));
+        assertEquals(0, shared.getSuppressed().length);
+        assertEquals(0, memory.reservedBytes());
+        assertDoesNotThrow(planning::close);
+    }
+
     private static CitizenTravelPlanning.Pulse await(CitizenTravelPlanning planning, UUID resident,
             CitizenRouteTask task, MemoryBudget memory, Predicate<BlockPoint> standing) {
         return await(planning, resident, task, TERRITORY, memory, standing);
