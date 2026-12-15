@@ -66,4 +66,31 @@ final class ShelterExpansionTest {
         assertTrue(ShelterExpansion.origins(near, plot, 5, 6).isEmpty());
         assertTrue(ShelterExpansion.origins(new BlockPoint(0, 0, 0), plot, 5, 3).isEmpty());
     }
+
+    @Test
+    void clipsEveryFootprintEdgeAndBothVerticalLevels() {
+        var plot = new Cuboid(new BlockPoint(-8, 63, -8), new BlockPoint(8, 68, 8));
+        for (int x : new int[]{-8, 0, 8}) {
+            for (int z : new int[]{-8, 0, 8}) {
+                for (int y : new int[]{63, 64, 65, 68}) {
+                    var near = new BlockPoint(x, y, z);
+                    var actual = ShelterExpansion.origins(near, plot, 5, 3);
+                    var expected = new java.util.ArrayList<BlockPoint>();
+                    for (int level : new int[]{y, y - 1}) {
+                        for (int[] direction : new int[][]{{0,1},{1,0},{-1,0},{0,-1},
+                                {1,1},{-1,1},{1,-1},{-1,-1}}) {
+                            var origin = new BlockPoint(x + direction[0] * 5 - 2, level,
+                                    z + direction[1] * 5 - 2);
+                            if (plot.contains(new BlockPoint(origin.x(), level - 1, origin.z()))
+                                    && plot.contains(new BlockPoint(origin.x() + 4, level + 4, origin.z() + 4))
+                                    && plot.contains(new BlockPoint(origin.x(), level, origin.z() - 1))) {
+                                expected.add(origin);
+                            }
+                        }
+                    }
+                    assertEquals(expected, actual, near.toString());
+                }
+            }
+        }
+    }
 }
