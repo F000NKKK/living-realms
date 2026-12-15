@@ -26,6 +26,8 @@ public final class CitizenTransportRoutes implements AutoCloseable {
         Optional<BlockPoint> readyRest();
         /** One bounded local search and shared-corridor admission. */
         Optional<CitizenTransportMotion> startStep(BlockPoint from, BlockPoint goal);
+        /** Accept only after the owner has retained the detached transfer handle. */
+        default boolean handoff(CitizenTransportOrders.Ticket ticket, BlockPoint berth) { return false; }
         void requestSave();
         void failed(RuntimeException failure);
     }
@@ -139,6 +141,13 @@ public final class CitizenTransportRoutes implements AutoCloseable {
      * domain's publication hold before any detached or native transfer effect.
      * Returns the number of accepted handoffs, not the number of checks.
      */
+    public int dispatchArrivals(int limit) {
+        return dispatchArrivals(limit, ticket -> {
+            var route = routes.get(ticket.worker());
+            return route != null && route.host.handoff(ticket, route.goal);
+        });
+    }
+
     public int dispatchArrivals(int limit, Predicate<CitizenTransportOrders.Ticket> dispatch) {
         checkOwner();
         requireNonNull(dispatch);

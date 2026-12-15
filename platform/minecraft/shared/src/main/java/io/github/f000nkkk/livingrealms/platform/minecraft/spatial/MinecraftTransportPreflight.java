@@ -74,7 +74,7 @@ final class MinecraftTransportPreflight {
                 .ok().toOptional());
     }
 
-    private static BarrelBlockEntity barrel(ServerLevel level, Cuboid territory, BlockPoint point,
+    static BarrelBlockEntity barrel(ServerLevel level, Cuboid territory, BlockPoint point,
             Predicate<BlockPoint> allowed) {
         var pos = new BlockPos(point.x(), point.y(), point.z());
         if (!territory.contains(point) || point.y() < level.getMinY()

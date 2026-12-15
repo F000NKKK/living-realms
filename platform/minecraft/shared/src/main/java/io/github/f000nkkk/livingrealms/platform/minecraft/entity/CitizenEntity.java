@@ -247,6 +247,14 @@ public final class CitizenEntity extends PathfinderMob {
         });
     }
 
+    /** Stop an accepted owner-side attempt without applying either inventory.
+     * The sealing service drains detached I/O and retains journal evidence. */
+    public void abandonTransport(
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            PreparedTransport prepared) {
+        if (prepared.worker == this) orders.abandonPublication(prepared.publication);
+    }
+
     /** Diagnostic only. Neither a matching journal nor matching inventories authorize recovery. */
     public enum TransportReviewState { WAITING, UNAVAILABLE, INVALID, BEFORE, AFTER, SPLIT, DIVERGED }
 

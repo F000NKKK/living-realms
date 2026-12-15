@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -39,12 +40,14 @@ final class MinecraftTransportRouteHost implements CitizenTransportRoutes.Host {
     private final MemoryBudget memory;
     private final Runnable save;
     private final Consumer<RuntimeException> failures;
+    private final BiPredicate<MinecraftTransportRouteHost, BlockPoint> handoff;
 
     MinecraftTransportRouteHost(ServerLevel level, Cuboid territory, WorldSpatialCitizenSession citizens,
             CitizenTransportOrders orders, CitizenTransportOrders.Ticket ticket,
             CitizenMotionReservations shared, CitizenArrivalFacing arrivals, BooleanSupplier current,
             Predicate<BlockPoint> cellAllowed, Supplier<Set<BlockPoint>> occupied, MemoryBudget memory,
-            Runnable save, Consumer<RuntimeException> failures) {
+            Runnable save, Consumer<RuntimeException> failures,
+            BiPredicate<MinecraftTransportRouteHost, BlockPoint> handoff) {
         this.level = requireNonNull(level);
         this.territory = requireNonNull(territory);
         this.citizens = requireNonNull(citizens);
@@ -65,6 +68,7 @@ final class MinecraftTransportRouteHost implements CitizenTransportRoutes.Host {
         this.memory = requireNonNull(memory);
         this.save = requireNonNull(save);
         this.failures = requireNonNull(failures);
+        this.handoff = requireNonNull(handoff);
     }
 
     @Override public Optional<BlockPoint> readyRest() {
@@ -106,6 +110,10 @@ final class MinecraftTransportRouteHost implements CitizenTransportRoutes.Host {
         return CitizenStepMotion.between(from, route.next()).ok().toOptional()
                 .flatMap(motion -> MinecraftTransportMotion.begin(level, territory, citizens, orders,
                         ticket, motion, shared, arrivals, authorized, cellAllowed));
+    }
+
+    @Override public boolean handoff(CitizenTransportOrders.Ticket expected, BlockPoint berth) {
+        return expected == ticket && handoff.test(this, berth);
     }
 
     @Override public void requestSave() { save.run(); }

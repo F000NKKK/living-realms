@@ -13,6 +13,8 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportAdmission;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportRoutes;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportTransfers;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -36,12 +38,15 @@ final class MinecraftTransportAdmission {
 
     static Optional<CitizenTransportAdmission.Outcome> tryAdmit(ServerLevel level, Cuboid territory,
             WorldSpatialCitizenSession citizens, CitizenTransportOrders orders, CitizenTransportRoutes routes,
+            CitizenTransportTransfers transfers, CitizenTransportSealing sealing,
             CitizenTransportOrders.Ticket queued, CitizenPosition.State worker, long day,
             ItemStack sample, BlockPoint sourceBerth, BlockPoint destinationBerth,
             CitizenMotionReservations shared, CitizenArrivalFacing arrivals,
             BooleanSupplier current, Predicate<BlockPoint> cellAllowed,
             Predicate<UUID> busy, Supplier<Set<BlockPoint>> occupied, MemoryBudget memory,
             Runnable save, Consumer<RuntimeException> failures) {
+        requireNonNull(transfers);
+        requireNonNull(sealing);
         requireNonNull(save);
         requireNonNull(failures);
         if (!level.getServer().isSameThread() || queued == null || !current.getAsBoolean()) {
@@ -79,9 +84,59 @@ final class MinecraftTransportAdmission {
 
             @Override public boolean admitRoute(CitizenTransportOrders.Ticket ticket) {
                 if (!current.getAsBoolean()) return false;
-                var routeHost = new MinecraftTransportRouteHost(level, territory, citizens, orders, ticket,
-                        shared, arrivals, current, cellAllowed, occupied, memory, save, failures);
+                var routeHost = routeHost(ticket);
                 return routes.admit(ticket, sourceBerth, routeHost);
+            }
+
+            private MinecraftTransportRouteHost routeHost(CitizenTransportOrders.Ticket ticket) {
+                return new MinecraftTransportRouteHost(level, territory, citizens, orders, ticket,
+                        shared, arrivals, current, cellAllowed, occupied, memory, save, failures,
+                        (arrivalHost, berth) -> {
+                            if (!current.getAsBoolean()) return false;
+                            var live = level.getEntityInAnyDimension(ticket.worker());
+                            if (!(live instanceof CitizenEntity carrier) || carrier.level() != level) return false;
+                            var transfer = ticket.phase() == CitizenTransportOrders.Phase.TO_SOURCE
+                                    ? CitizenTransportOrders.Transfer.PICKUP : CitizenTransportOrders.Transfer.DEPOSIT;
+                            var endpoint = transfer == CitizenTransportOrders.Transfer.PICKUP
+                                    ? ticket.order().source() : ticket.order().destination();
+                            return transfers.begin(ticket, new CitizenTransportTransfers.Host() {
+                                private CitizenEntity.PreparedTransport prepared;
+                                private boolean authorizationLost;
+
+                                private net.minecraft.world.level.block.entity.BarrelBlockEntity authorizedBarrel() {
+                                    if (!current.getAsBoolean()
+                                            || level.getEntityInAnyDimension(ticket.worker()) != carrier
+                                            || !arrivalHost.readyRest().filter(berth::equals).isPresent()) return null;
+                                    return MinecraftTransportPreflight.barrel(level, territory, endpoint, cellAllowed);
+                                }
+
+                                @Override public boolean prepare() {
+                                    var barrel = authorizedBarrel();
+                                    if (barrel == null) return false;
+                                    prepared = carrier.prepareTransport(orders, ticket, barrel, resource, transfer, sealing)
+                                            .orElse(null);
+                                    return prepared != null;
+                                }
+
+                                @Override public Optional<CitizenTransportOrders.NativeOutcome> finish() {
+                                    var barrel = authorizedBarrel();
+                                    if (barrel == null) authorizationLost = true;
+                                    return carrier.finishTransport(orders, prepared, barrel, !authorizationLost);
+                                }
+
+                                @Override public boolean resume(CitizenTransportOrders.Ticket carrying) {
+                                    if (!current.getAsBoolean()) return false;
+                                    return routes.admit(carrying, destinationBerth, routeHost(carrying));
+                                }
+
+                                @Override public void abandon() {
+                                    if (prepared != null) carrier.abandonTransport(orders, prepared);
+                                }
+
+                                @Override public void requestSave() { save.run(); }
+                                @Override public void failed(RuntimeException failure) { failures.accept(failure); }
+                            });
+                        });
             }
 
             @Override public boolean releaseUnpublished(CitizenTransportOrders.Ticket ticket) {

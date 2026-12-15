@@ -295,6 +295,7 @@ public final class MinecraftRealmZones {
     private MinecraftTransportArchive transportArchive;
     private MinecraftTransportRetirementLane transportRetirement;
     private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportRoutes transportRoutes;
+    private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportTransfers transportTransfers;
     private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing transportSealing;
     private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders transportOrders;
     private Option<MinecraftFoodRations> foodRations = none();
@@ -833,6 +834,7 @@ public final class MinecraftRealmZones {
             var host = io.github.f000nkkk.livingrealms.platform.host.RuntimeHost.current();
             if (transportOrders != null) {
                 transportRoutes = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportRoutes(transportOrders);
+                transportTransfers = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportTransfers(transportOrders);
                 transportSealing = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing(
                         transportOrders.limits(), worldBudget.child(TRANSPORT_SEALING_BYTES), host.directorySync(),
                         server.getWorldPath(LevelResource.ROOT));
@@ -916,6 +918,8 @@ public final class MinecraftRealmZones {
                     uiTick % 2 == 0 && lastCitizenPathTick != uiTick)) {
                 lastCitizenPathTick = uiTick;
             }
+            if (transportTransfers != null) transportTransfers.tick(16);
+            if (transportRoutes != null) transportRoutes.dispatchArrivals(16);
             tickCitizenRoute(server);
             tickTrailWork();
             tickWoodWork();
@@ -1079,6 +1083,7 @@ public final class MinecraftRealmZones {
         var budget = activeWorldBudget;
         try {
             if (transportRoutes != null) transportRoutes.close();
+            if (transportTransfers != null) transportTransfers.close();
             if (transportRetirement != null) transportRetirement.close();
             if (transportSealing != null) transportSealing.close();
             // Unconsumed publication holds snapshot as UNCERTAIN, never as retryable work.
@@ -1102,7 +1107,8 @@ public final class MinecraftRealmZones {
         try (var ingress = uiIngress; var world = session; var settlementWorld = settlements; var citizenWorld = citizens;
                 var samples = sampleCapture;
                 var storage = activeStorageSurvey == null ? null : activeStorageSurvey.discovery();
-                var sealing = transportSealing; var retirement = transportRetirement; var routes = transportRoutes) {
+                var sealing = transportSealing; var retirement = transportRetirement;
+                var transfers = transportTransfers; var routes = transportRoutes) {
             // Release storage discovery -> sample capture -> citizens -> settlements -> world session -> LRMS ingress.
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
@@ -1112,6 +1118,7 @@ public final class MinecraftRealmZones {
             transportSealing = null;
             transportRetirement = null;
             transportRoutes = null;
+            transportTransfers = null;
             transportOrders = null;
             transportArchive = null;
             foodRations = none();
