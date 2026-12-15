@@ -1038,8 +1038,8 @@ final class WorldCheckpointTest {
                 capture(zones, knowledge, create(zones));
                 assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
                 assertTrue(citizens.ensureInitialCrew(ID).isOk());
-                var mother = io.github.f000nkkk.livingrealms.core.settlement.CitizenWorldContracts.initialIdentity(ID, 0);
-                var father = io.github.f000nkkk.livingrealms.core.settlement.CitizenWorldContracts.initialIdentity(ID, 2);
+                var mother = CitizenWorldContracts.initialIdentity(ID, 0);
+                var father = CitizenWorldContracts.initialIdentity(ID, 2);
                 var event = citizens.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
                 child = event.id();
                 var checkpoint = WorldCheckpoint.forSpatial(zones, knowledge, knowledgePath, staging,
