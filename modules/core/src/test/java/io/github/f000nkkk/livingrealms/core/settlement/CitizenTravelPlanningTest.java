@@ -100,6 +100,33 @@ final class CitizenTravelPlanningTest {
     }
 
     @Test
+    void aForeignThreadCannotCaptureRetireOrCancelOwnerPlans() throws Exception {
+        var queue = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        try (var planning = new CitizenTravelPlanning(queue::add, () -> 0L)) {
+            assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+            long reserved = memory.reservedBytes();
+            try {
+                java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    var invalid = CitizenRouteTask.start(point(0, 64), point(0, 65));
+                    assertThrows(IllegalStateException.class, () -> planning.pulse(SECOND, invalid,
+                            TERRITORY, memory, p -> fail("foreign terrain read")));
+                    assertThrows(IllegalStateException.class, () -> planning.retain(
+                            (id, current) -> fail("foreign route validation")));
+                    assertThrows(IllegalStateException.class, planning::close);
+                }, Thread::startVirtualThread).get(2, TimeUnit.SECONDS);
+                assertEquals(reserved, memory.reservedBytes());
+            } finally {
+                Thread.ofVirtual().start(queue.remove()).join();
+            }
+            assertEquals(task.goal(), planning.pulse(FIRST, task, TERRITORY, memory,
+                    p -> fail("captured terrain must not be reread")).witness().getLast());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void twoResidentsCanSolveIndependentlyAndCancellationDoesNotOverAdmit() throws Exception {
         var owner = Thread.currentThread();
         var entered = new CountDownLatch(2);

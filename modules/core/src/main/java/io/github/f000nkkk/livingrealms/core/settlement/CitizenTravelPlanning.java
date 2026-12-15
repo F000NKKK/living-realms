@@ -25,6 +25,7 @@ public final class CitizenTravelPlanning implements AutoCloseable {
     /** Empty and not waiting leaves the normal live search available to the caller. */
     public record Pulse(boolean waiting, List<BlockPoint> witness) {}
 
+    private final Thread owner = Thread.currentThread();
     private final Map<UUID, Search> active = new LinkedHashMap<>();
     private final Executor worker;
     private final LongSupplier clock;
@@ -77,6 +78,7 @@ public final class CitizenTravelPlanning implements AutoCloseable {
 
     /** Retire cancelled, advanced or superseded routes without freeing a running worker slot early. */
     public void retain(BiPredicate<UUID, CitizenRouteTask> current) {
+        checkOwner();
         var entries = active.entrySet().iterator();
         while (entries.hasNext()) {
             var entry = entries.next();
@@ -105,6 +107,7 @@ public final class CitizenTravelPlanning implements AutoCloseable {
     /** Capture one bounded slice on the owner, or poll only this resident's immutable result. */
     public Pulse pulse(UUID resident, CitizenRouteTask task, Cuboid territory,
             MemoryBudget memory, Predicate<BlockPoint> standing) {
+        checkOwner();
         var search = active.get(resident);
         if (search != null && (search.retired || search.task != task)) return WAIT;
         if (search == null) {
@@ -169,7 +172,14 @@ public final class CitizenTravelPlanning implements AutoCloseable {
                         territory.max().y(), (int) Math.min(territory.max().z(), (long) origin.z() + radius)));
     }
 
+    private void checkOwner() {
+        if (Thread.currentThread() != owner) {
+            throw new IllegalStateException("Citizen travel planning belongs to another thread");
+        }
+    }
+
     @Override public void close() {
+        checkOwner();
         // Cancel all before draining, so a slow early search does not hold a later one open.
         active.values().forEach(search -> search.snapshot.cancel());
         RuntimeException failure = null;

@@ -24,6 +24,7 @@ For each development increment, update this file in the same commit, split the a
 ## Current increment: independent builder travel
 
 - [x] Send long flat starter-house work/return candidates to the existing resident route scheduler before searching. A first plan beyond the walk budget or a failed live fallback releases just the candidate; normal stance/exit retry keeps the order. Revalidate each move on the owner thread. Preserve live scaffold routing for short and vertical paths.
+- [x] Reject route capture, retirement and shutdown from a non-owner thread before touching the plan or reading terrain. A rejected call leaves active work and memory unchanged; detached workers still solve their own snapshots.
 - [ ] Verify on all loaders and with the scaffolded native build scenario. Detached flat proofs do not cover vertical scaffold edges; the live planner still handles these and unsuccessful flat proofs.
 
 ## Current increment: four-level simulation limits and resident inventory
