@@ -51,7 +51,10 @@ the first playable-alpha gate.
   A transient synchronized lying pose renders on the reserved bed; physical
   collision and authoritative position remain at the bedside stance. Verify
   orientation, height, wake transitions, clipping, name tags and hitbox in game.
-  Native sleeping occupancy and actual bed-space collision remain open.
+  The server now checks both loaded bed halves for native occupancy and wakes
+  resting residents if a player takes the bed, it is removed, or the resident
+  leaves the stance. Sleeping residents do not collect loose items. Native
+  sleeping occupancy writes and actual bed-space collision remain open.
 - Confirm installed JAR, runtime behavior and reproducible evidence before
   publishing. Resolve licensing before redistribution.
 

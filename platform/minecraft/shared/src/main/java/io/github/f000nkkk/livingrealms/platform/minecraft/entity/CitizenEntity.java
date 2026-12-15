@@ -426,6 +426,8 @@ public final class CitizenEntity extends PathfinderMob {
     }
     private long nextSoundTick;
     private long idleRoamAfter;
+    // Transient owner-side state; never serialized or inferred from a client cue.
+    private io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations.Lease activeBedRest;
     private static final int MEAL_CUE_TICKS = 32;
     private int mealCueStart;
 
@@ -475,12 +477,22 @@ public final class CitizenEntity extends PathfinderMob {
         super.aiStep();
         // Clear an active transient rest cue on the native day boundary, even
         // when the founder has left the settlement. No world scan or new task.
-        if ((entityData.get(REST_VISUAL) != 0L || entityData.get(BED_VISUAL) != 0)
-                && level() instanceof ServerLevel daylight
-                && !MinecraftCitizenDaylight.night(daylight)) stopRestVisual();
+        if (level() instanceof ServerLevel daylight) {
+            if (activeBedRest != null) {
+                var lease = activeBedRest;
+                boolean inspect = Math.floorMod(tickCount + getId(), 4) == 0;
+                if (!bedRestEligible(daylight, lease)
+                        || (inspect && !MinecraftCitizenBedRest.available(daylight, lease.bed()))) {
+                    stopRestVisual();
+                }
+            } else if (entityData.get(BED_VISUAL) != 0
+                    || (entityData.get(REST_VISUAL) != 0L && !MinecraftCitizenDaylight.night(daylight))) {
+                stopRestVisual();
+            }
+        }
         if (level() instanceof ServerLevel && (workProp() == WorkProp.EATING || workProp() == WorkProp.FEEDING)
                 && tickCount - mealCueStart >= MEAL_CUE_TICKS) showWorkProp(WorkProp.NONE);
-        if (projectionSettlement == null || !isAlive() || isRemoved()
+        if (activeBedRest != null || projectionSettlement == null || !isAlive() || isRemoved()
                 || !(level() instanceof ServerLevel serverLevel)
                 || (tickCount + getId()) % PICKUP_INTERVAL_TICKS != 0
                 || !serverLevel.getGameRules().get(GameRules.MOB_GRIEFING)) return;
@@ -660,20 +672,37 @@ public final class CitizenEntity extends PathfinderMob {
      * bed and stable bedside stance; do not move, change hitbox or write bed state.
      */
     public void beginBedRestVisual(io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations.Lease lease) {
-        if (!(level() instanceof ServerLevel daylight) || !MinecraftCitizenDaylight.night(daylight)
-                || !isAlive() || projectionSettlement == null || workProp() != WorkProp.NONE
-                || !getUUID().equals(lease.resident())
-                || !lease.bed().dimension().toString().equals(daylight.dimension().identifier().toString())
-                || CitizenAttention.hitActive(entityData.get(ATTENTION), level().getGameTime())) return;
-        var stance = lease.stance();
-        if (Math.abs(getX() - (stance.x() + .5)) > .0625 || Math.abs(getY() - stance.y()) > .0625
-                || Math.abs(getZ() - (stance.z() + .5)) > .0625) return;
+        if (!(level() instanceof ServerLevel daylight) || !bedRestEligible(daylight, lease)
+                || !MinecraftCitizenBedRest.available(daylight, lease.bed())) {
+            stopRestVisual();
+            return;
+        }
         var bed = lease.bed();
-        int cue = CitizenBedPose.encode(bed.head(), bed.foot(), stance);
-        if (cue == 0) return;
+        int cue = CitizenBedPose.encode(bed.head(), bed.foot(), lease.stance());
+        if (cue == 0) {
+            stopRestVisual();
+            return;
+        }
+        activeBedRest = lease;
         stopGreetingVisual();
         entityData.set(REST_VISUAL, 0L);
         entityData.set(BED_VISUAL, cue);
+    }
+
+    private boolean bedRestEligible(ServerLevel level,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations.Lease lease) {
+        return MinecraftCitizenDaylight.night(level) && isAlive() && !isRemoved() && projectionSettlement != null
+                && workProp() == WorkProp.NONE && !isPassenger() && !isInWater()
+                && getUUID().equals(lease.resident())
+                && lease.bed().dimension().toString().equals(level.dimension().identifier().toString())
+                && !CitizenAttention.hitActive(entityData.get(ATTENTION), level.getGameTime())
+                && CitizenBedPose.atStance(lease.stance(), getX(), getY(), getZ());
+    }
+
+    /** Server observation only; visual cues cannot create an active rest. */
+    public boolean restingAtBed(io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations.Lease lease) {
+        return activeBedRest == lease && level() instanceof ServerLevel world
+                && bedRestEligible(world, lease) && MinecraftCitizenBedRest.available(world, lease.bed());
     }
 
     public CitizenBedPose visualBedRest() {
@@ -682,6 +711,7 @@ public final class CitizenEntity extends PathfinderMob {
 
     public void stopRestVisual() {
         if (level() instanceof ServerLevel) {
+            activeBedRest = null;
             entityData.set(REST_VISUAL, 0L);
             entityData.set(BED_VISUAL, 0);
         }

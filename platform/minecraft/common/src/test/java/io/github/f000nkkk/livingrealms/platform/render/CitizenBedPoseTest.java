@@ -23,6 +23,17 @@ final class CitizenBedPoseTest {
         }
     }
 
+    @Test void originalStanceRejectsMovementAndNonfiniteCoordinates() {
+        var stance = p(-2, 4);
+        assertTrue(CitizenBedPose.atStance(stance, -1.5, 64, 4.5));
+        assertTrue(CitizenBedPose.atStance(stance, -1.4375, 64, 4.5));
+        assertFalse(CitizenBedPose.atStance(stance, -1.43, 64, 4.5));
+        assertFalse(CitizenBedPose.atStance(stance, -1.5, 64.125, 4.5));
+        assertFalse(CitizenBedPose.atStance(stance, -1.5, 64, 5.5));
+        assertFalse(CitizenBedPose.atStance(stance, Double.NaN, 64, 4.5));
+        assertFalse(CitizenBedPose.atStance(stance, -1.5, 64, Double.POSITIVE_INFINITY));
+    }
+
     @Test void malformedOrRemoteCuesCannotMoveRenderOrigin() {
         assertTrue(CitizenBedPose.decode(0).isEmpty());
         assertTrue(CitizenBedPose.decode(-1).isEmpty());

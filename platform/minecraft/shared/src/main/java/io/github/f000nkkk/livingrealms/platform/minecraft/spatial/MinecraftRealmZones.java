@@ -4475,6 +4475,15 @@ public final class MinecraftRealmZones {
             MinecraftCitizenPathProbe path) {
         UUID citizen = projection.getUUID();
         if (!(completedHomes instanceof Some<MinecraftHomes>(var registry))) return false;
+        // An existing exact lease is renewed by maintenance. Do not select a
+        // different bed or begin another search while already resting.
+        var existingBed = bedReservations.get(citizen).orElse(null);
+        if (existingBed != null) {
+            if (projection.restingAtBed(existingBed)) return true;
+            if (activeCitizenRoutes.containsKey(citizen)) return true;
+            bedReservations.release(citizen);
+            projection.stopRestVisual();
+        }
         var nearby = registry.current(settlement, anchor).stream()
                 .filter(home -> !CitizenHomeRest.goals(home.bedLayer(), start).isEmpty())
                 .sorted(java.util.Comparator.comparingLong((MinecraftHomes.Home home) -> {
@@ -4561,8 +4570,12 @@ public final class MinecraftRealmZones {
             bedReservations.release(id);
             if (entity instanceof CitizenEntity resident) resident.stopRestVisual();
         } else if (route == null && entity instanceof CitizenEntity resident) {
-            // Stable arrival: renew only the visual cue, not the logical position.
-            resident.beginBedRestVisual(candidate);
+            // Stable arrival: publish only at a still-valid native bed.
+            if (!resident.restingAtBed(candidate)) resident.beginBedRestVisual(candidate);
+            if (!resident.restingAtBed(candidate)) {
+                bedReservations.release(id);
+                resident.stopRestVisual();
+            }
         }
     }
 

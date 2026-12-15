@@ -36,6 +36,13 @@ public record CitizenBedPose(int headX, int headZ, int directionX, int direction
                 && (headDistance == 1 || footDistance == 1);
     }
 
+    /** A render cue is valid only at the original stable bedside cell center. */
+    public static boolean atStance(BlockPoint stance, double x, double y, double z) {
+        return Math.abs(x - (stance.x() + .5)) <= .0625
+                && Math.abs(y - stance.y()) <= .0625
+                && Math.abs(z - (stance.z() + .5)) <= .0625;
+    }
+
     public double centerX() { return headX - directionX * .5; }
     public double centerZ() { return headZ - directionZ * .5; }
     public double surfaceY() { return BED_TOP; }

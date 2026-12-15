@@ -31,6 +31,21 @@ final class CitizenBedReservationsTest {
         assertTrue(reservations.next().isEmpty());
     }
 
+    @Test void repeatedReservationKeepsOriginalIdentityAndCannotMoveSleepingResident() {
+        var reservations = new CitizenBedReservations(2);
+        var first = new CitizenBedReservations.Bed(WORLD, p(0, 0), p(1, 0));
+        var second = new CitizenBedReservations.Bed(WORLD, p(0, 2), p(1, 2));
+        assertTrue(reservations.reserve(A, first, p(0, 1)));
+        var original = reservations.get(A).orElseThrow();
+        assertTrue(reservations.reserve(A, first, p(0, 1)));
+        assertSame(original, reservations.get(A).orElseThrow());
+        assertFalse(reservations.reserve(A, first, p(1, 1)));
+        assertFalse(reservations.reserve(A, second, p(1, 1)));
+        reservations.release(A);
+        assertTrue(reservations.reserve(A, second, p(1, 1)));
+        assertNotSame(original, reservations.get(A).orElseThrow());
+    }
+
     @Test void dimensionsHaveIndependentBedAndStanceClaims() {
         var reservations = new CitizenBedReservations(2);
         assertTrue(reservations.reserve(A, new CitizenBedReservations.Bed(WORLD, p(0, 0), p(1, 0)), p(0, 1)));

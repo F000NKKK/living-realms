@@ -47,8 +47,10 @@ public final class CitizenBedReservations {
     public boolean available(UUID resident, Bed bed) {
         requireNonNull(resident);
         requireNonNull(bed);
-        return (leases.containsKey(resident) || leases.size() < capacity)
-                && leases.values().stream().noneMatch(lease -> !lease.resident().equals(resident) && lease.bed().overlaps(bed));
+        var current = leases.get(resident);
+        if (current != null) return current.bed().equals(bed);
+        return leases.size() < capacity
+                && leases.values().stream().noneMatch(lease -> lease.bed().overlaps(bed));
     }
 
     public boolean stanceAvailable(UUID resident, NamespacedId dimension, BlockPoint point) {
@@ -59,6 +61,8 @@ public final class CitizenBedReservations {
     public boolean reserve(UUID resident, Bed bed, BlockPoint stance) {
         if (bed == null || stance == null || !bed.adjacent(stance) || !available(resident, bed)
                 || !stanceAvailable(resident, bed.dimension(), stance)) return false;
+        var current = leases.get(resident);
+        if (current != null) return current.stance().equals(stance);
         leases.put(resident, new Lease(resident, bed, stance));
         return true;
     }
