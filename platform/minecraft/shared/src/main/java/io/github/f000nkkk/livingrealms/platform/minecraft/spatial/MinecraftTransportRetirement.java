@@ -43,6 +43,10 @@ final class MinecraftTransportRetirement {
         }
     }
 
+    boolean isCurrent(CitizenTransportOrders expected) {
+        return !consumed && domain == expected && domain.current(ticket.order().id()).orElse(null) == ticket;
+    }
+
     Cleanup cleanup() { return cleanup; }
 
     /** Only consume a matching successful cold result once, on the world owner turn. */
