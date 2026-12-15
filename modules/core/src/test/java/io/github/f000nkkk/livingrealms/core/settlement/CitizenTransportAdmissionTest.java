@@ -24,6 +24,8 @@ final class CitizenTransportAdmissionTest {
         boolean refuseRoute;
         boolean refuseRelease;
         boolean throwAfterReserve;
+        boolean otherClaimAppears;
+        boolean quarantineOnRouteRefusal;
         int reserves;
         int routes;
         int releases;
@@ -40,7 +42,7 @@ final class CitizenTransportAdmissionTest {
         }
 
         @Override public boolean ready() { return ready; }
-        @Override public boolean unclaimed() { return !claimed; }
+        @Override public boolean unclaimed() { return !claimed && !otherClaimAppears; }
 
         @Override public boolean reserve(CitizenTransportOrders.Ticket ticket) {
             assertTrue(orders.unstartedSource(ticket));
@@ -55,6 +57,10 @@ final class CitizenTransportAdmissionTest {
             assertTrue(orders.unstartedSource(ticket));
             assertTrue(claimed);
             routes++;
+            if (quarantineOnRouteRefusal) {
+                assertTrue(orders.uncertain(ticket));
+                return false;
+            }
             return !refuseRoute;
         }
 
@@ -131,5 +137,68 @@ final class CitizenTransportAdmissionTest {
         assertTrue(failed.claimed);
         assertEquals(0, failed.routes);
         assertEquals(0, failed.releases);
+    }
+
+    @Test
+    void nullAssignedAndInsufficientProposalsDeferWithoutNativeReservation() {
+        var f = new Fixture();
+        var original = f.proposal;
+        var absent = new CitizenTransportDispatch.Proposal(null, original.worker(), original.sourceRoute(),
+                original.destinationRoute(), original.capacity());
+        assertEquals(CitizenTransportAdmission.Status.DEFERRED,
+                CitizenTransportAdmission.admit(f.orders, absent, f).status());
+        var insufficient = new CitizenTransportDispatch.Proposal(original.queued(), original.worker(),
+                original.sourceRoute(), original.destinationRoute(), new CitizenTransportDispatch.Capacity(64, 128, 128));
+        assertEquals(CitizenTransportAdmission.Status.DEFERRED,
+                CitizenTransportAdmission.admit(f.orders, insufficient, f).status());
+        assertSame(original.queued(), f.orders.current(f.order.id()).orElseThrow());
+        assertFalse(f.orders.ownsWorker(original.worker()));
+        var assigned = f.orders.assign(original.queued(), original.worker(), 128, 128, 128).orElseThrow();
+        var stale = new CitizenTransportDispatch.Proposal(assigned, original.worker(),
+                original.sourceRoute(), original.destinationRoute(), original.capacity());
+        assertEquals(CitizenTransportAdmission.Status.DEFERRED,
+                CitizenTransportAdmission.admit(f.orders, stale, f).status());
+        assertEquals(0, f.reserves);
+        assertEquals(0, f.routes);
+        assertTrue(f.orders.ownsWorker(original.worker()));
+    }
+
+    @Test
+    void releaseOfLocalReservationDoesNotAuthorizeRequeueWhileAnotherClaimExists() {
+        var f = new Fixture();
+        f.refuseRoute = true;
+        // A separate physical claim becomes visible during the release observation.
+        var host = new CitizenTransportAdmission.Host() {
+            @Override public boolean ready() { return f.ready(); }
+            @Override public boolean reserve(CitizenTransportOrders.Ticket ticket) { return f.reserve(ticket); }
+            @Override public boolean admitRoute(CitizenTransportOrders.Ticket ticket) { return f.admitRoute(ticket); }
+            @Override public boolean releaseUnpublished(CitizenTransportOrders.Ticket ticket) {
+                boolean released = f.releaseUnpublished(ticket);
+                f.otherClaimAppears = true;
+                return released;
+            }
+            @Override public boolean unclaimed() { return f.unclaimed(); }
+        };
+        var result = CitizenTransportAdmission.admit(f.orders, f.proposal, host);
+        assertEquals(CitizenTransportAdmission.Status.CUSTODY_HELD, result.status());
+        assertEquals(CitizenTransportOrders.Phase.UNCERTAIN, result.ticket().orElseThrow().phase());
+        assertFalse(f.claimed);
+        assertTrue(f.otherClaimAppears);
+        assertTrue(f.orders.ownsWorker(f.proposal.worker()));
+        assertEquals(1, f.releases);
+        assertTrue(f.orders.pending().isEmpty());
+    }
+
+    @Test
+    void alreadyQuarantinedRouteRefusalCannotReleaseNativeClaims() {
+        var f = new Fixture();
+        f.quarantineOnRouteRefusal = true;
+        var result = f.run();
+        assertEquals(CitizenTransportAdmission.Status.CUSTODY_HELD, result.status());
+        assertEquals(CitizenTransportOrders.Phase.UNCERTAIN, result.ticket().orElseThrow().phase());
+        assertTrue(f.claimed);
+        assertTrue(f.orders.ownsWorker(f.proposal.worker()));
+        assertEquals(0, f.releases);
+        assertTrue(f.orders.pending().isEmpty());
     }
 }
