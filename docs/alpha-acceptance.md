@@ -47,6 +47,7 @@ the first playable-alpha gate.
 - Night rest now reads the native dimension daylight clock rather than the
   session tick. Verify ordinary sunrise, sleep skip, save/reload and paused
   daylight in game; fixed-time/no-skylight dimensions do not schedule night visits.
+  Individual beds and adjacent standing positions are reserved for nighttime visits.
   The existing standing rest animation is not yet a full bed-sleep implementation.
 - Confirm installed JAR, runtime behavior and reproducible evidence before
   publishing. Resolve licensing before redistribution.

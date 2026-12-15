@@ -73,6 +73,37 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
         return java.util.OptionalInt.of(beds);
     }
 
+    /** Exact free bed heads and feet in an already authenticated completed house.
+     * Both native halves must remain intact, loaded, authorized and unoccupied. */
+    static java.util.List<io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations.Bed> freeHomeBeds(
+            ServerPlayer owner, MinecraftHomes.Home home) {
+        if (homeBeds(owner, home).orElse(0) == 0) return java.util.List.of();
+        var layer = home.bedLayer();
+        var reader = new MinecraftDemographicSupplyReader(owner, layer);
+        var beds = new java.util.ArrayList<io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations.Bed>();
+        for (long z = layer.min().z(); z <= layer.max().z(); z++) {
+            for (long x = layer.min().x(); x <= layer.max().x(); x++) {
+                var head = new BlockPos((int) x, layer.min().y(), (int) z);
+                var chunk = reader.loadedAuthorized(head);
+                if (chunk == null) return java.util.List.of();
+                var state = chunk.getBlockState(head);
+                if (!(state.getBlock() instanceof BedBlock) || state.getValue(BedBlock.PART) != BedPart.HEAD
+                        || state.getValue(BedBlock.OCCUPIED)) continue;
+                var foot = head.relative(state.getValue(BedBlock.FACING).getOpposite());
+                var footChunk = reader.loadedAuthorized(foot);
+                if (footChunk == null) continue;
+                var other = footChunk.getBlockState(foot);
+                if (other.getBlock() != state.getBlock() || other.getValue(BedBlock.PART) != BedPart.FOOT
+                        || other.getValue(BedBlock.FACING) != state.getValue(BedBlock.FACING)
+                        || other.getValue(BedBlock.OCCUPIED)) continue;
+                beds.add(new io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations.Bed(
+                        MinecraftRealmZones.dimension(owner.level()), new BlockPoint(head.getX(), head.getY(), head.getZ()),
+                        new BlockPoint(foot.getX(), foot.getY(), foot.getZ())));
+            }
+        }
+        return java.util.List.copyOf(beds);
+    }
+
     /** Bounded halo for water, attached stems and upper cane segments; never force loads. */
     private static MinecraftDemographicSupplyReader farmReader(ServerPlayer owner, Cuboid field, Cuboid territory) {
         var min = field.min();

@@ -387,6 +387,8 @@ public final class MinecraftRealmZones {
     private static final long SHELTER_BUILD_RETRY_TICKS = 10;
     private final Map<UUID, HeldShelter> stagedShelters = new LinkedHashMap<>();
     private final Set<UUID> automaticShelterApprovals = new HashSet<>();
+    private final io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations bedReservations =
+            new io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations(64);
 
     private record HeldShelter(ServerPlayer player, MinecraftShelterStaging job,
             MemoryReservation memory, BuilderPhase phase, long retryAt,
@@ -953,6 +955,7 @@ public final class MinecraftRealmZones {
             tickStarterToolFollowup();
             tickMentorship();
             tickCitizenProjection(server);
+            maintainBedReservations(server);
             tickIdleCitizenStep(server);
             tickDemography(server);
             tickStorageSurvey();
@@ -1350,6 +1353,7 @@ public final class MinecraftRealmZones {
             stagedShelters.values().forEach(HeldShelter::closeMemory);
             stagedShelters.clear();
             automaticShelterApprovals.clear();
+            bedReservations.clear();
             citizenArrivalFacing.clear();
             activeServer = null;
             activeWorldBudget = null;
@@ -2923,7 +2927,8 @@ public final class MinecraftRealmZones {
             if (activeCitizenSteps.containsKey(route.citizen())) {
                 continue;
             }
-            if (route.home() != null && !MinecraftCitizenDaylight.night(player.level())) {
+            if (route.home() != null && (!MinecraftCitizenDaylight.night(player.level())
+                    || bedReservations.get(route.citizen()).filter(lease -> lease.stance().equals(route.task().goal())).isEmpty())) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 continue;
             }
@@ -2995,9 +3000,7 @@ public final class MinecraftRealmZones {
             lastCitizenPathTick = uiTick;
             if (route.home() != null && (!(completedHomes instanceof Some<MinecraftHomes>(var homes))
                     || !homes.current(route.settlement(), route.anchor()).contains(route.home())
-                    || !settlements.markerAt(route.settlement().dimension(), route.anchor()).isSomeAnd(route.settlement()::equals)
-                    || !CitizenHomeRest.hasRoom(MinecraftDemographicSupplyReader.homeBeds(player, route.home()).orElse(0),
-                            homeUsers(route.settlement(), route.home().bedLayer(), snapshot, route.citizen())))) {
+                    || !settlements.markerAt(route.settlement().dimension(), route.anchor()).isSomeAnd(route.settlement()::equals))) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 continue;
             }
@@ -4479,27 +4482,34 @@ public final class MinecraftRealmZones {
                     return Math.abs((long) p.x() + 1 - start.x()) + Math.abs((long) p.z() + 1 - start.z());
                 }).thenComparingInt(home -> home.origin().getX()).thenComparingInt(home -> home.origin().getZ()))
                 .limit(CitizenHomeRest.MAX_HOME_CHECKS).toList();
-        var goals = new java.util.HashMap<BlockPoint, MinecraftHomes.Home>();
+        var goals = new java.util.LinkedHashMap<BlockPoint, MinecraftHomes.Home>();
+        var bedsByGoal = new java.util.HashMap<BlockPoint, io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations.Bed>();
         var preferred = new HashSet<BlockPoint>();
         var family = CitizenHomeRest.family(settlement.id(), citizen, residents);
         for (var home : nearby) {
             var layer = home.bedLayer();
-            int beds = MinecraftDemographicSupplyReader.homeBeds(player, home).orElse(0);
-            if (beds == 0) continue;
-            if (layer.contains(start)) {
-                projection.beginRestVisual();
-                return true;
-            }
+            var freeBeds = MinecraftDemographicSupplyReader.freeHomeBeds(player, home);
+            if (freeBeds.isEmpty()) continue;
             var users = homeUserIds(settlement, layer, residents, citizen);
-            if (!CitizenHomeRest.hasRoom(beds, users.size())) continue;
             boolean familyInside = users.stream().anyMatch(family::contains);
-            for (var point : CitizenHomeRest.goals(layer, start)) {
-                if (!occupied.contains(point) && !citizenMotionReservations.covers(settlement.dimension(), point)
-                        && activeCitizenRoutes.values().stream().noneMatch(route ->
-                                route.settlement().dimension().equals(settlement.dimension()) && route.task().goal().equals(point))
-                        && path.standing(point) == CitizenPathSearch.Edge.PASSABLE) {
-                    goals.put(point, home);
-                    if (familyInside) preferred.add(point);
+            for (var bed : freeBeds) {
+                if (!bedReservations.available(citizen, bed)) continue;
+                for (var point : CitizenHomeRest.goals(layer, start)) {
+                    if (!bed.adjacent(point) || occupied.contains(point)
+                            || !bedReservations.stanceAvailable(citizen, settlement.dimension(), point)
+                            || citizenMotionReservations.covers(settlement.dimension(), point)
+                            || activeCitizenRoutes.values().stream().anyMatch(route ->
+                                    route.settlement().dimension().equals(settlement.dimension()) && route.task().goal().equals(point))
+                            || path.standing(point) != CitizenPathSearch.Edge.PASSABLE) continue;
+                    if (point.equals(start)) {
+                        if (bedReservations.reserve(citizen, bed, point)) {
+                            projection.beginRestVisual();
+                            return true;
+                        }
+                    } else if (goals.putIfAbsent(point, home) == null) {
+                        bedsByGoal.put(point, bed);
+                        if (familyInside) preferred.add(point);
+                    }
                 }
             }
         }
@@ -4508,10 +4518,49 @@ public final class MinecraftRealmZones {
                 preferred, activeWorldBudget, path);
         if (result.ok() instanceof Some<CitizenPathSearch.GoalRoute>(var reached)
                 && reached.route().distance() > 0 && reached.route().distance() <= CitizenRouteTask.MAX_STEPS) {
-            enqueueCitizenRoute(player, settlement, anchor, citizen, CitizenRouteTask.start(start, reached.goal()),
-                    false, goals.get(reached.goal()));
+            var goal = reached.goal();
+            if (bedReservations.reserve(citizen, bedsByGoal.get(goal), goal)) {
+                if (enqueueCitizenRoute(player, settlement, anchor, citizen, CitizenRouteTask.start(start, goal),
+                        false, goals.get(goal)) != 1) bedReservations.release(citizen);
+            }
         }
         return true; // A failed home search spends this idle turn; no second search.
+    }
+
+    /** One bounded lease check per tick. No chunk loads, sleep teleport or native bed writes. */
+    private void maintainBedReservations(MinecraftServer server) {
+        var candidate = bedReservations.next().orElse(null);
+        if (candidate == null) return;
+        var id = candidate.resident();
+        var entity = server.overworld().getEntityInAnyDimension(id);
+        boolean valid = entity instanceof CitizenEntity resident && resident.isAlive() && !resident.isRemoved()
+                && resident.level() instanceof ServerLevel level
+                && dimension(level).equals(candidate.bed().dimension()) && MinecraftCitizenDaylight.night(level);
+        var route = activeCitizenRoutes.get(id);
+        if (valid && route != null) {
+            valid = route.home() != null && route.task().goal().equals(candidate.stance())
+                    && MinecraftDemographicSupplyReader.freeHomeBeds(route.player(), route.home()).contains(candidate.bed());
+        } else if (valid) {
+            var resident = (CitizenEntity) entity;
+            // Keep the reservation only while the original stable bedside rest is
+            // still occupied by this idle resident. Never hold a bed during work.
+            var settlement = settlements.at(candidate.bed().dimension(), candidate.bed().head()).toOptional().orElse(null);
+            var owner = settlement == null ? null : server.getPlayerList().getPlayer(settlement.founder());
+            valid = settlement != null && owner != null && resident.belongsToProjection(settlement.id())
+                    && owner.level() == resident.level() && !busyForWork(id) && !activeCitizenSteps.containsKey(id)
+                    && citizens.rest(id).isSomeAnd(rest -> rest.point().equals(candidate.stance())
+                            && MinecraftCitizenProjection.atFeet(resident, rest.feet()))
+                    && completedHomes instanceof Some<MinecraftHomes>(var homes)
+                    && settlements.ownedPolityMembers(owner.getUUID()).stream()
+                            .filter(member -> member.id().equals(settlement.id()))
+                            .anyMatch(member -> homes.current(settlement, member.anchor()).stream().anyMatch(home ->
+                                    home.bedLayer().contains(candidate.bed().head())
+                                    && MinecraftDemographicSupplyReader.freeHomeBeds(owner, home).contains(candidate.bed())));
+        }
+        if (!valid) {
+            bedReservations.release(id);
+            if (entity instanceof CitizenEntity resident) resident.stopRestVisual();
+        }
     }
 
     /** Count each other resident once, including residents already walking to this interior. */
