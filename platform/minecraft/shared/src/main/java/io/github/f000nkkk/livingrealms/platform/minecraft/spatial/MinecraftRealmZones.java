@@ -591,6 +591,8 @@ public final class MinecraftRealmZones {
             long expires, MemoryReservation memory) {}
     private GrovePlantOrder grovePlant;
     private boolean groveFetchingSeed;
+    private long groveSurveySweep;
+    private long woodSurveySweep;
     private static final long WOOD_RETAINED_BYTES = 2048;
     private WoodOrder wood;
     private WoodRefill woodRefill;
@@ -4781,7 +4783,7 @@ public final class MinecraftRealmZones {
                 constructionStocks.isSome() ? singleSelectedStock(player, view.settlement()).toOptional()
                         : java.util.Optional.empty(), builder,
                 selectionBounds(player).filter(TrailStrip::validSelection).toOptional(),
-                selectionBounds(player).filter(bounds -> !StarterWoodSearch.roots(bounds).isEmpty()).toOptional(),
+                selectionBounds(player).filter(bounds -> StarterWoodSearch.rootCount(bounds) > 0).toOptional(),
                 workshop, markedBench, markedStone, selectionBounds(player)
                         .filter(area -> held != null && held.player() == player
                                 && held.phase() == BuilderPhase.BUILDING_HOME
@@ -7917,9 +7919,9 @@ public final class MinecraftRealmZones {
                 || !MinecraftStarterWoodSurvey.dropsEnabled(player))) return woodFeedback(player, supply, "wood_private");
         if (lastCitizenPathTick == uiTick || (harvest && (wood != null || woodHaul != null || starterCraft != null || starterWorkshop != null || settlements.isDirty() || citizens.isDirty()
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY))) return woodFeedback(player, supply, "busy");
-        var roots = StarterWoodSearch.roots(grove);
-        if (roots.isEmpty() || !settlement.territory().contains(grove.min())
+        if (StarterWoodSearch.rootCount(grove) == 0 || !settlement.territory().contains(grove.min())
                 || !settlement.territory().contains(grove.max())) return woodFeedback(player, supply, "wood_selection");
+        var roots = StarterWoodSearch.roots(grove, woodSurveySweep++);
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).andThen(survey::stock);
         var residents = citizens.positionedCitizens(settlement.id());
@@ -8386,17 +8388,15 @@ public final class MinecraftRealmZones {
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var seed = MinecraftStarterReplant.reserve(survey.barrel(stock)).orElse(null);
         if (seed == null) return;
-        var roots = StarterWoodSearch.roots(grove);
+        var roots = StarterWoodSearch.roots(grove, groveSurveySweep++);
         if (roots.isEmpty()) return;
         var memory = activeWorldBudget.reserve(WOOD_RETAINED_BYTES);
         if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return;
         try {
             var residents = citizens.positionedCitizens(settlement.id());
             int attempts = 0;
-            int offset = (int) Math.floorMod(uiTick / GROVE_MAINTENANCE_INTERVAL, (long) roots.size());
             lastCitizenPathTick = uiTick;
-            for (int i = 0; i < roots.size(); i++) {
-                var root = roots.get((i + offset) % roots.size());
+            for (var root : roots) {
                 if (!MinecraftStarterReplant.rootAvailable(root, grove, survey::terrain) || !supplyRockClear(player, root)) continue;
                 for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
                     var stance = new BlockPoint(root.x() + side.getStepX(), root.y(), root.z() + side.getStepZ());

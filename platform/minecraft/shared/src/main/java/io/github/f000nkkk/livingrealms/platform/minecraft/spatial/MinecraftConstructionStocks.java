@@ -181,7 +181,7 @@ final class MinecraftConstructionStocks extends SavedData {
     }
 
     private static boolean validGrove(Cuboid area, BlockPoint stock) {
-        return !StarterWoodSearch.roots(area).isEmpty() && !StarterSupplyQuarry.touchesColumn(area, stock);
+        return StarterWoodSearch.rootCount(area) > 0 && !StarterSupplyQuarry.touchesColumn(area, stock);
     }
 
     /** Previously authorized successful harvest; live terrain and demand must still be checked. */

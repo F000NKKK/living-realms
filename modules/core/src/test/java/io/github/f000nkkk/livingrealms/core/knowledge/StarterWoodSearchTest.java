@@ -25,23 +25,46 @@ final class StarterWoodSearchTest {
     private static final Cuboid TERRITORY = new Cuboid(p(-12, 58, -12), p(20, 84, 20));
 
     @Test
-    void wandRootsStayOneAboveSoilAndDoNotTruncateOversizedSelections() {
+    void rootPagesCoverTheWholeSelectionWithoutUnboundedAllocation() {
         var selected = new Cuboid(p(4, 64, 4), p(7, 70, 7));
         assertEquals(List.of(p(5, 65, 5), p(6, 65, 5), p(5, 65, 6), p(6, 65, 6)),
                 StarterWoodSearch.roots(selected));
-        assertEquals(List.of(p(5, 65, 5)), StarterWoodSearch.roots(new Cuboid(p(4, 64, 4), p(6, 71, 6))));
-        var full = StarterWoodSearch.roots(new Cuboid(p(4, 64, 4), p(9, 70, 9)));
-        assertEquals(16, full.size());
-        assertEquals(p(8, 65, 8), full.getLast());
+        assertEquals(List.of(p(5, 65, 5), p(5, 66, 5)),
+                StarterWoodSearch.roots(new Cuboid(p(4, 64, 4), p(6, 71, 6))));
+        var full = new Cuboid(p(4, 64, 4), p(10, 71, 10));
+        assertEquals(50, StarterWoodSearch.rootCount(full));
+        var all = new java.util.HashSet<BlockPoint>();
+        for (int page = 0; page < 4; page++) {
+            var batch = StarterWoodSearch.roots(full, page);
+            assertEquals(page == 3 ? 2 : 16, batch.size());
+            for (var point : batch) {
+                assertTrue(StarterWoodSearch.rootCandidate(full, point));
+                assertTrue(all.add(point));
+            }
+        }
+        assertEquals(50, all.size());
+        assertTrue(all.contains(p(9, 66, 9)));
+        assertEquals(StarterWoodSearch.roots(full).get(1), StarterWoodSearch.roots(full, 4).getFirst());
+        assertEquals(StarterWoodSearch.roots(full, 3).getLast(), StarterWoodSearch.roots(full, -1).getFirst());
+        assertEquals(1, StarterWoodSearch.rootCount(new Cuboid(p(4, 64, 4), p(6, 70, 6))));
         for (var rejected : List.of(
                 new Cuboid(p(4, 64, 4), p(5, 70, 7)),
                 new Cuboid(p(4, 64, 4), p(7, 70, 5)),
-                new Cuboid(p(4, 64, 4), p(10, 70, 10)),
                 new Cuboid(p(4, 64, 4), p(7, 69, 7)),
-                new Cuboid(p(4, 64, 4), p(7, 72, 7)),
-                new Cuboid(p(Integer.MIN_VALUE, 64, 4), p(Integer.MAX_VALUE, 70, 7)))) {
+                new Cuboid(p(Integer.MIN_VALUE, 64, Integer.MIN_VALUE), p(Integer.MAX_VALUE, 70, Integer.MAX_VALUE)),
+                new Cuboid(p(Integer.MIN_VALUE, Integer.MIN_VALUE, 0), p(Integer.MAX_VALUE, Integer.MAX_VALUE, 4)))) {
+            assertEquals(0, StarterWoodSearch.rootCount(rejected));
             assertTrue(StarterWoodSearch.roots(rejected).isEmpty());
+            assertFalse(StarterWoodSearch.rootCandidate(rejected, ROOT));
         }
+        assertFalse(StarterWoodSearch.rootCandidate(full, full.min()));
+        assertFalse(StarterWoodSearch.rootCandidate(full, p(5, 67, 5)));
+        var wide = new Cuboid(p(Integer.MIN_VALUE, 64, 4), p(Integer.MAX_VALUE, 70, 7));
+        assertEquals(8_589_934_588L, StarterWoodSearch.rootCount(wide));
+        var last = StarterWoodSearch.roots(wide, (StarterWoodSearch.rootCount(wide) - 1) / 16);
+        assertEquals(p(Integer.MAX_VALUE - 1, 65, 6), last.getLast());
+        assertTrue(StarterWoodSearch.roots(wide, Long.MIN_VALUE).size() <= StarterWoodSearch.MAX_ROOTS);
+        assertTrue(StarterWoodSearch.roots(wide, Long.MAX_VALUE).size() <= StarterWoodSearch.MAX_ROOTS);
     }
 
     @Test

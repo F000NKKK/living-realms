@@ -59,20 +59,51 @@ public final class StarterWoodSearch {
 
     private StarterWoodSearch() {}
 
-    /** A wand survey starts one block above the selected soil layer. */
-    public static List<BlockPoint> roots(Cuboid grove) {
+    /** Number of geometrically possible root cells, without enumerating the selection.
+     * Each position has room for the soil, trunk, crown and adjacent stance. */
+    public static long rootCount(Cuboid grove) {
         var min = requireNonNull(grove).min();
         var max = grove.max();
-        long width = (long) max.x() - min.x() + 1;
-        long depth = (long) max.z() - min.z() + 1;
-        long height = (long) max.y() - min.y();
-        if (width < 3 || depth < 3 || (width - 2) > MAX_ROOTS / (depth - 2)
-                || height < MAX_TRUNK + 1 || height > MAX_TRUNK + 2) return List.of();
-        var result = new ArrayList<BlockPoint>();
-        for (int dz = 1; dz < depth - 1; dz++) {
-            for (int dx = 1; dx < width - 1; dx++) {
-                result.add(new BlockPoint(min.x() + dx, min.y() + 1, min.z() + dz));
-            }
+        long width = (long) max.x() - min.x() - 1;
+        long depth = (long) max.z() - min.z() - 1;
+        long layers = (long) max.y() - min.y() - MAX_TRUNK;
+        if (width <= 0 || depth <= 0 || layers <= 0 || width > Long.MAX_VALUE / depth) return 0;
+        long columns = width * depth;
+        return columns > Long.MAX_VALUE / layers ? 0 : columns * layers;
+    }
+
+    /** Test one live candidate geometrically without building a root list. */
+    public static boolean rootCandidate(Cuboid grove, BlockPoint root) {
+        return rootCount(grove) > 0 && inside(grove, requireNonNull(root));
+    }
+
+    /** First bounded page, for callers that do not retain a survey cursor. */
+    public static List<BlockPoint> roots(Cuboid grove) {
+        return roots(grove, 0);
+    }
+
+    /**
+     * Enumerate at most MAX_ROOTS cells per survey, independently of selection size.
+     * Scan all horizontal positions and eligible heights; rotate within a page on
+     * successive sweeps so a route budget cannot permanently favor its first cell.
+     * The sweep counter is transient, not a saved observation of Minecraft terrain.
+     */
+    public static List<BlockPoint> roots(Cuboid grove, long sweep) {
+        long count = rootCount(grove);
+        if (count == 0) return List.of();
+        long pages = 1 + (count - 1) / MAX_ROOTS;
+        long start = Math.floorMod(sweep, pages) * MAX_ROOTS;
+        int size = (int) Math.min(MAX_ROOTS, count - start);
+        int rotation = Math.floorMod(Math.floorDiv(sweep, pages), size);
+        var min = grove.min();
+        long width = (long) grove.max().x() - min.x() - 1;
+        long depth = (long) grove.max().z() - min.z() - 1;
+        var result = new ArrayList<BlockPoint>(size);
+        for (int i = 0; i < size; i++) {
+            long index = start + (i + rotation) % size;
+            long row = index / width;
+            result.add(new BlockPoint((int) (min.x() + 1L + index % width),
+                    (int) (min.y() + 1L + row / depth), (int) (min.z() + 1L + row % depth)));
         }
         return List.copyOf(result);
     }

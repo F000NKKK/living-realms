@@ -38,7 +38,7 @@ final class MinecraftStarterReplant {
     /** Reject existing trees, saplings (non-air), adjacent obstructions and unknown terrain.
      * The bounded starter grove currently has one candidate soil layer. */
     static boolean rootAvailable(BlockPoint root, Cuboid grove, StarterWoodSearch.Terrain terrain) {
-        if (!StarterWoodSearch.roots(grove).contains(root)
+        if (!StarterWoodSearch.rootCandidate(grove, root)
                 || terrain.read(new BlockPoint(root.x(), root.y() - 1, root.z())) != Cell.ROOT_SOIL) return false;
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
