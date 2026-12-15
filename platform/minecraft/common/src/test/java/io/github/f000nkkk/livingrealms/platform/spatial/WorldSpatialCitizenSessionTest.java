@@ -2154,6 +2154,52 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void interruptedBirthPassDoesNotReuseTheOldTransportPopulation() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("interrupted-births-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var otherMother = CitizenWorldContracts.initialIdentity(HOME, 1);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var otherFather = CitizenWorldContracts.initialIdentity(HOME, 3);
+                CitizenBirthEvent remaining;
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    var completed = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                    remaining = session.scheduleBirth(42, otherMother, otherFather, true).ok().toOptional().orElseThrow();
+                    int oldCount = session.projectionBatch(0, 8).candidates().size();
+                    assertEquals(4, oldCount);
+                    assertTrue(session.transportCandidate(0, oldCount).isPresent());
+                    int[] observations = {0};
+                    var refusal = new IllegalStateException("resource observer interrupted");
+                    assertSame(refusal, assertThrows(IllegalStateException.class, () -> session.advanceDemography(
+                            42, Math.max(completed.dueDay(), remaining.dueDay()), 2, settlement -> {
+                                assertEquals(HOME, settlement);
+                                if (++observations[0] == 2) throw refusal;
+                                return true;
+                            })));
+                    assertEquals(5, session.count());
+                    assertEquals(1, session.pendingBirths());
+                    assertTrue(session.transportCandidate(0, oldCount).isEmpty());
+                    var fresh = session.projectionBatch(0, 8).candidates();
+                    assertEquals(5, fresh.size());
+                    assertTrue(fresh.stream().anyMatch(row -> row.state().identity().citizen().equals(completed.id())));
+                    assertTrue(session.transportCandidate(0, fresh.size()).isPresent());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(1, session.advanceDemography(42, session.day(), 2, settlement -> true).completed());
+                    assertEquals(6, session.count());
+                    assertEquals(0, session.pendingBirths());
+                    assertTrue(session.residentIds(HOME).contains(remaining.id()));
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void projectionOrderSurvivesRelocationAndRefreshesOnBirthAdmissionAndMemoryPressure() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
