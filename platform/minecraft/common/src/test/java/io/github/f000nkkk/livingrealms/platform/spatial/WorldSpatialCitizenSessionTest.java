@@ -382,6 +382,65 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void rejectedAdmissionRetainsAccountedViewsAndSuccessfulAdmissionRefreshesMembership() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("admission-cache-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                    var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                    var event = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                    assertTrue(session.checkpoint());
+                    var ages = session.agePopulationBySettlement();
+                    assertTrue(session.householdAllows(mother, father));
+                    var projection = session.projectionBatch(0, 4);
+                    long demographics = session.demographicSnapshotReservedBytes();
+                    long order = session.projectionOrderReservedBytes();
+                    long retained = budget.reservedBytes();
+                    assertTrue(demographics > 0);
+                    assertTrue(order > 0);
+
+                    assertEquals(CitizenSpatialPool.Admission.DUPLICATE,
+                            session.admit(mother, HOME).err().toOptional().orElseThrow());
+                    var unknown = new UUID(9, 9);
+                    var rejection = new CitizenSpatialPool.RegionRejected(CitizenRegion.Rejection.UNKNOWN_SETTLEMENT);
+                    assertEquals(rejection, session.admit(MOTHER, unknown).err().toOptional().orElseThrow());
+                    assertEquals(rejection, session.admit(mother, unknown).err().toOptional().orElseThrow());
+                    assertEquals(CitizenSpatialPool.Admission.DUPLICATE,
+                            session.admit(event.id(), unknown).err().toOptional().orElseThrow());
+
+                    assertEquals(demographics, session.demographicSnapshotReservedBytes());
+                    assertEquals(order, session.projectionOrderReservedBytes());
+                    assertEquals(retained, budget.reservedBytes());
+                    assertEquals(ages, session.agePopulationBySettlement());
+                    assertEquals(projection, session.projectionBatch(0, 4));
+                    assertTrue(session.householdAllows(mother, father));
+                    assertEquals(1, session.pendingBirths());
+                    assertFalse(session.isDirty());
+
+                    assertTrue(session.admit(MOTHER, HOME).isOk());
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    assertEquals(0, session.projectionOrderReservedBytes());
+                    assertEquals(Map.of(HOME, 5), session.populationBySettlement());
+                    assertTrue(session.isDirty());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(Map.of(HOME, 5), session.populationBySettlement());
+                    assertEquals(1, session.pendingBirths());
+                    assertTrue(session.householdAllows(CitizenWorldContracts.initialIdentity(HOME, 0), CitizenWorldContracts.initialIdentity(HOME, 2)));
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void familyPlanningStopsAfterReservingTheLastWorldSlotAndDeliverySurvivesReload() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

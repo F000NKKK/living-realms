@@ -28,6 +28,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthPlanner;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenRegion;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage;
@@ -234,6 +235,14 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         checkOpen();
         if (active.demography().reserves(citizen)) return err(CitizenSpatialPool.Admission.DUPLICATE);
         if (availableAdmissionSlots() == 0) return err(capacityRefusal());
+        // Reject known-invalid requests before discarding accounted derived views.
+        // Keep the pool's existing error precedence and free the optional snapshot
+        // before any admission that may actually allocate resident storage.
+        if (settlements.registry().find(settlement).isNone()) {
+            return err(new CitizenSpatialPool.RegionRejected(
+                    CitizenRegion.Rejection.UNKNOWN_SETTLEMENT));
+        }
+        if (active.pool().referenceFor(citizen).isSome()) return err(CitizenSpatialPool.Admission.DUPLICATE);
         releaseDemographicSnapshot();
         return active.pool().admit(settlements.registry(), citizen, settlement).map(ref -> {
             releaseProjectionOrder();
