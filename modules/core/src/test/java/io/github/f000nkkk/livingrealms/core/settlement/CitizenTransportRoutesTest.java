@@ -1,0 +1,158 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenTransportRoutesTest {
+    private static UUID id(int n) { return new UUID(0, n); }
+    private static BlockPoint at(int x) { return new BlockPoint(x, 64, 0); }
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+
+    private static CitizenTransportOrders.Ticket assigned(CitizenTransportOrders orders, int n, int source) {
+        var order = new CitizenTransportOrders.Order(id(n), id(100), id(200), WORLD, at(source), at(source + 4),
+                new NamespacedId("minecraft", "wheat"), 1, CitizenTransportOrders.Priority.NORMAL);
+        assertTrue(orders.submit(order));
+        return orders.assign(order.id(), id(n + 50), 1, 1, 1).orElseThrow();
+    }
+
+    private static final class Host implements CitizenTransportRoutes.Host {
+        final CitizenTransportOrders.Ticket ticket;
+        final CitizenMotionReservations shared;
+        BlockPoint rest;
+        boolean available = true;
+        boolean blocked;
+        boolean failCommit;
+        int plans;
+        int saves;
+        int failures;
+
+        Host(CitizenTransportOrders.Ticket ticket, CitizenMotionReservations shared, BlockPoint rest) {
+            this.ticket = ticket;
+            this.shared = shared;
+            this.rest = rest;
+        }
+
+        @Override public Optional<BlockPoint> readyRest() {
+            return available ? Optional.of(rest) : Optional.empty();
+        }
+
+        @Override public Optional<CitizenTransportMotion> startStep(BlockPoint from, BlockPoint goal) {
+            plans++;
+            assertEquals(rest, from);
+            if (blocked) return Optional.empty();
+            var next = at(from.x() + Integer.signum(goal.x() - from.x()));
+            var motion = CitizenStepMotion.between(from, next).ok().toOptional().orElseThrow();
+            return CitizenTransportMotion.begin(shared, ticket.worker(), WORLD, motion,
+                    new CitizenTransportMotion.Driver() {
+                        @Override public boolean valid(CitizenStepMotion expected, int tick) {
+                            return !blocked && available;
+                        }
+                        @Override public boolean commit(CitizenStepMotion expected) {
+                            rest = expected.end();
+                            if (failCommit) throw new IllegalStateException("unknown result");
+                            return true;
+                        }
+                        @Override public void publish(CitizenStepMotion.Sample sample) {}
+                        @Override public void interrupted(CitizenStepMotion expected) {}
+                        @Override public void arrived(CitizenStepMotion expected) {}
+                    });
+        }
+
+        @Override public void requestSave() { saves++; }
+        @Override public void failed(RuntimeException failure) { failures++; }
+    }
+
+    @Test
+    void blockedRouteRetriesWhileIndependentResidentArrivesAndSaves() {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var b = assigned(orders, 2, 10);
+        var shared = new CitizenMotionReservations();
+        var first = new Host(a, shared, at(-3));
+        var second = new Host(b, shared, at(8));
+        first.blocked = true;
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertFalse(routes.admit(a, at(0), first));
+            assertTrue(routes.admit(a, at(-1), first));
+            assertFalse(routes.admit(a, at(-1), first));
+            assertTrue(routes.admit(b, at(9), second));
+            assertTrue(routes.tick(0, true));
+            assertEquals(1, first.plans);
+            assertEquals(0, second.plans);
+            assertTrue(routes.tick(1, true));
+            for (int tick = 2; tick <= 1 + CitizenStepMotion.TICKS; tick++) routes.tick(tick, true);
+            assertEquals(at(9), second.rest);
+            assertEquals(1, second.saves);
+            assertTrue(routes.takeArrival(b));
+            assertFalse(routes.takeArrival(b));
+            assertEquals(at(-3), first.rest);
+            assertTrue(orders.ownsWorker(a.worker()));
+            first.blocked = false;
+            for (int tick = 10; tick <= 35; tick++) routes.tick(tick, true);
+            assertEquals(at(-1), first.rest);
+            assertEquals(2, first.saves);
+            assertTrue(routes.takeArrival(a));
+        }
+    }
+
+    @Test
+    void uncertainCommitReobservesRestAndNeverReplaysTheCommittedStep() {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var shared = new CitizenMotionReservations();
+        var host = new Host(a, shared, at(-2));
+        host.failCommit = true;
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertTrue(routes.admit(a, at(-1), host));
+            assertFalse(routes.tick(0, false));
+            assertEquals(0, host.plans);
+            assertTrue(routes.tick(1, true));
+            for (int tick = 2; tick <= 1 + CitizenStepMotion.TICKS; tick++) routes.tick(tick, true);
+            assertEquals(1, host.failures);
+            assertEquals(1, host.saves);
+            assertEquals(at(-1), host.rest);
+            assertFalse(shared.covers(WORLD, at(-2)));
+            assertFalse(routes.takeArrival(a));
+            host.failCommit = false;
+            routes.tick(30, true);
+            host.available = false;
+            assertFalse(routes.takeArrival(a));
+            host.available = true;
+            routes.tick(31, true);
+            assertTrue(routes.takeArrival(a));
+            assertEquals(1, host.plans);
+        }
+    }
+
+    @Test
+    void staleTicketAndShutdownReleaseSharedCorridorWithoutChangingCargo() {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var shared = new CitizenMotionReservations();
+        var host = new Host(a, shared, at(-2));
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertTrue(routes.admit(a, at(-1), host));
+            routes.tick(1, true);
+            assertTrue(shared.covers(WORLD, at(-2)));
+            assertTrue(orders.interrupt(a));
+            routes.tick(2, true);
+            assertFalse(shared.covers(WORLD, at(-2)));
+            assertFalse(routes.owns(a.worker()));
+            assertFalse(routes.takeArrival(a));
+            var again = orders.assign(a.order().id(), a.worker(), 1, 1, 1).orElseThrow();
+            var replacement = new Host(again, shared, at(-2));
+            assertTrue(routes.admit(again, at(-1), replacement));
+            routes.tick(3, true);
+            assertTrue(shared.covers(WORLD, at(-2)));
+            assertEquals(0, replacement.saves);
+        }
+        assertFalse(shared.covers(WORLD, at(-2)));
+        assertTrue(orders.ownsWorker(a.worker()));
+    }
+}

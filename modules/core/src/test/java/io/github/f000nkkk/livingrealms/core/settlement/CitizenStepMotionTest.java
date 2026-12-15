@@ -21,9 +21,9 @@ final class CitizenStepMotionTest {
             assertEquals(end, motion.end());
             for (int tick = CitizenStepMotion.TICKS; tick >= 0; tick--) {
                 var sample = motion.sample(tick).ok().toOptional().orElseThrow();
-                assertEquals(start.x() + 0.5 + (end.x() - start.x()) * tick / 8.0, sample.x());
+                assertEquals(start.x() + 0.5 + (end.x() - start.x()) * ((double) tick / CitizenStepMotion.TICKS), sample.x());
                 assertEquals(64.0, sample.y());
-                assertEquals(start.z() + 0.5 + (end.z() - start.z()) * tick / 8.0, sample.z());
+                assertEquals(start.z() + 0.5 + (end.z() - start.z()) * ((double) tick / CitizenStepMotion.TICKS), sample.z());
                 assertEquals(tick == CitizenStepMotion.TICKS, sample.arrived());
             }
             assertTrue(motion.sample(-1).isErrAnd(CitizenStepMotion.Failure.INVALID_TICK::equals));

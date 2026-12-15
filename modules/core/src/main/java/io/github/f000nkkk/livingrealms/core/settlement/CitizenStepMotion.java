@@ -15,7 +15,8 @@ import static java.util.Objects.requireNonNull;
  */
 public final class CitizenStepMotion {
 
-    public static final int TICKS = 8;
+    // Five integral server ticks per block: 4 blocks/s at 20 TPS, formerly 2.5.
+    public static final int TICKS = 5;
     public static final int TERRAIN_TICKS = 16;
 
     public enum Failure { INVALID_STEP, INVALID_TICK }

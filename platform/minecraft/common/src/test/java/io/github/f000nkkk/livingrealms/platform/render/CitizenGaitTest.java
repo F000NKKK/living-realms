@@ -20,10 +20,10 @@ final class CitizenGaitTest {
         }
         fast.sample(1, 0.31, 0, true, 1, 1);
         var half = fast.sample(2, 0.62, 0, true, 1, 1);
-        assertEquals(PERIOD / 2, half.position(), 0.00001);
+        assertEquals(PERIOD / (2 * CitizenGait.STRIDE_MULTIPLIER), half.position(), 0.00001);
         assertEquals(half.position(), slow.sample(8, 0.62, 0, true, 1, 1).position(), 0.00001);
         // A second view rendered with a later partial tick samples the existing interval.
-        assertEquals(PERIOD * 0.375, fast.sample(2, 3.5, 0, true, 1, 0.5F).position(), 0.00001);
+        assertEquals(PERIOD * 0.375 / CitizenGait.STRIDE_MULTIPLIER, fast.sample(2, 3.5, 0, true, 1, 0.5F).position(), 0.00001);
     }
 
     @Test
@@ -32,8 +32,8 @@ final class CitizenGaitTest {
         var shortLegs = new CitizenGait();
         adult.sample(0, 0, 0, true, 1, 0);
         shortLegs.sample(0, 0, 0, true, 0.5F, 0);
-        assertEquals(PERIOD * 0.25, adult.sample(1, 0.31, 0, true, 1, 1).position(), 0.00001);
-        assertEquals(PERIOD * 0.5, shortLegs.sample(1, 0, -0.31, true, 0.5F, 1).position(), 0.00001);
+        assertEquals(PERIOD * 0.25 / CitizenGait.STRIDE_MULTIPLIER, adult.sample(1, 0.31, 0, true, 1, 1).position(), 0.00001);
+        assertEquals(PERIOD * 0.5 / CitizenGait.STRIDE_MULTIPLIER, shortLegs.sample(1, 0, -0.31, true, 0.5F, 1).position(), 0.00001);
     }
 
     @Test
@@ -51,6 +51,19 @@ final class CitizenGaitTest {
             assertTrue(rest.strength() < walking.strength());
         }
         assertEquals(0F, gait.sample(10, 0.32, 0, true, 1, 1).strength());
+    }
+
+    @Test
+    void longerStrideAndWiderSwingAtNewWalkingSpeed() {
+        var gait = new CitizenGait();
+        gait.sample(0, 0, 0, true, 1, 0);
+        for (int tick = 1; tick <= 5; tick++) {
+            gait.sample(tick, tick * .2, 0, true, 1, 1);
+        }
+        var pose = gait.sample(5, 1, 0, true, 1, 1);
+        assertEquals(2.17, CitizenGait.ADULT_STRIDE_BLOCKS, 1e-9);
+        assertEquals(PERIOD / CitizenGait.ADULT_STRIDE_BLOCKS, pose.position(), 1e-5);
+        assertEquals(.735F, pose.strength(), 1e-6F);
     }
 
     @Test

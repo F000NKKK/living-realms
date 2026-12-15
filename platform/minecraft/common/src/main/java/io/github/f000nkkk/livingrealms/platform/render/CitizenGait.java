@@ -4,11 +4,13 @@ package io.github.f000nkkk.livingrealms.platform.render;
 public final class CitizenGait {
     /** One full left/right cycle in the units expected by the humanoid model. */
     private static final double PERIOD = Math.TAU / CitizenKneeMotion.WALK_PHASE;
-    private static final double ADULT_STRIDE_BLOCKS = 1.24;
+    static final double STRIDE_MULTIPLIER = 1.75;
+    static final double ADULT_STRIDE_BLOCKS = 1.24 * STRIDE_MULTIPLIER;
     private static final double MOVEMENT_FLOOR = 0.006;
     private static final double MAX_TICK_DISTANCE = 0.85;
-    private static final float MAX_STRENGTH = 0.42F;
-    private static final float STRENGTH_PER_BLOCK_PER_TICK = 3.6F;
+    // Wider hip swing accompanies the longer ground-distance cycle.
+    private static final float MAX_STRENGTH = 0.735F;
+    private static final float STRENGTH_PER_BLOCK_PER_TICK = 4.0F;
     private static final float EASE_PER_TICK = 0.15F;
 
     private final double initialPhase;
