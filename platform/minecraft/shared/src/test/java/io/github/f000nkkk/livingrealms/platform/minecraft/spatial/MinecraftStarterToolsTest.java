@@ -50,6 +50,26 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void automaticCraftRechecksDemandAndLogReserveBeforePublication() {
+        var bin = new SimpleContainer(stack(Items.OAK_LOG, 2), stack(Items.OAK_LOG, 2),
+                ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY);
+        var plan = MinecraftStarterTools.plan(bin, result(), MinecraftStarterTools.Tier.WOODEN)
+                .toOptional().orElseThrow();
+        assertTrue(MinecraftStarterTools.automaticPlanCurrent(bin, plan, true));
+        assertFalse(MinecraftStarterTools.automaticPlanCurrent(bin, plan, false));
+        // The second log stack is not part of the planned ingredient consumption.
+        // Another job may use it while the crafter is returning.
+        bin.setItem(1, stack(Items.OAK_LOG, 1));
+        assertTrue(MinecraftStarterTools.current(bin, plan));
+        assertFalse(MinecraftStarterTools.automaticPlanCurrent(bin, plan, true));
+        bin.setItem(1, stack(Items.OAK_LOG, 2));
+        assertTrue(MinecraftStarterTools.automaticPlanCurrent(bin, plan, true));
+        bin.setItem(plan.slots().getFirst().index(), ItemStack.EMPTY);
+        assertFalse(MinecraftStarterTools.automaticPlanCurrent(bin, plan, true));
+        assertFalse(MinecraftStarterTools.automaticPlanCurrent(null, plan, true));
+    }
+
+    @Test
     void firstPickaxeAndLeftoversArePreparedWithoutChangingTheBarrel() {
         var bin = new SimpleContainer(stack(Items.OAK_LOG, 3), ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY);
         var plan = MinecraftStarterTools.plan(bin, result(), MinecraftStarterTools.Tier.WOODEN).toOptional().orElseThrow();

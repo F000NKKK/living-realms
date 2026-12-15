@@ -8612,10 +8612,34 @@ public final class MinecraftRealmZones {
                         .isSomeAnd(job.target()::equals);
     }
 
+    /** Fresh demand at the actual craft boundary, not the earlier route admission. */
+    private boolean supplyPickaxeDemandCurrent(StarterWorkshopOrder job) {
+        if (job.supplyOrder() == null) return true; // Explicitly authorized bootstrap.
+        var held = stagedShelters.get(job.settlement().id());
+        var run = build;
+        if (run != null && job.supplyOrder().equals(run.job) && run.quarry != null
+                && held != null && held.job().token().equals(run.job) && run.ordinal < run.count
+                && currentSupplyQuarry(held.job(), run.quarry) && supplyWorkshopTargetCurrent(job, run.quarry)) {
+            var available = inspectStarterStock(held.player(), held.job().settlement(), held.job().stock(),
+                    run.selection.approval().requirements()).map(PlacementMaterialAvailability.Line::available);
+            return ConstructionSupplyDemand.reconcile(run.supplyScope, run.count - run.ordinal,
+                    available, 0, run.supply).ok().isSomeAnd(plan -> plan.dispatch() > 0);
+        }
+        var reserve = starterReserve;
+        if (!starterReserveCurrent(reserve) || !job.supplyOrder().equals(reserve.finished().job().token())
+                || !supplyWorkshopTargetCurrent(job, reserve.quarry())) return false;
+        var finished = reserve.finished();
+        return inspectStarterStock(finished.player(), finished.job().settlement(), finished.job().stock(),
+                finished.selection().orElseThrow().approval().requirements())
+                .isSomeAnd(stock -> stock.available() < reserve.reserve());
+    }
+
     private void tickStarterWorkshop() {
         var job = starterWorkshop;
         if (job == null) return;
-        if (job.supplyOrder() != null && workshopPhase != WorkshopPhase.RETURNING) {
+        // Only a returning miner already carries the physical output. A pickaxe
+        // is not crafted until arrival at the depot; it still needs authority.
+        if (job.supplyOrder() != null && (workshopPhase != WorkshopPhase.RETURNING || job.automaticTool())) {
             var held = stagedShelters.get(job.settlement().id());
             boolean current = build != null && job.supplyOrder().equals(build.job) && build.quarry != null
                     && held != null && held.job().token().equals(build.job)
@@ -8770,6 +8794,8 @@ public final class MinecraftRealmZones {
                 case WorkbenchMaterial material -> MinecraftStarterWorkshop.place(player, settlement.territory(), job.stock(),
                         job.target(), barrel, material.slot());
                 case PickaxeMaterials material -> barrel != null
+                        && (!job.automaticTool() || MinecraftStarterTools.automaticPlanCurrent(
+                                barrel, material.plan(), supplyPickaxeDemandCurrent(job)))
                         && MinecraftStarterTools.apply(player.level(), barrel, material.plan());
                 case BreadMaterials ignored -> MinecraftStarterBread.deliver(barrel, worker.workCargo());
                 case StoneMaterials material -> workshopStoneCarrier == worker

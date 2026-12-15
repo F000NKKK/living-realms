@@ -145,6 +145,11 @@ final class MinecraftStarterTools {
                 .allMatch(slot -> ItemStack.matches(stock.getItem(slot.index()), slot.before()));
     }
 
+    /** Automatic crafting is still optional work until the native inventory publication. */
+    static boolean automaticPlanCurrent(Container stock, Plan plan, boolean supplyNeeded) {
+        return supplyNeeded && plan.tier() == Tier.WOODEN && current(stock, plan) && needsStarterPickaxe(stock);
+    }
+
     static boolean apply(ServerLevel world, BarrelBlockEntity stock, Plan approved) {
         if (!(stock instanceof BarrelInventoryInvoker invoker) || !current(stock, approved)) return false;
         // Re-run the exact registered recipes and recompute the slot allocation.
