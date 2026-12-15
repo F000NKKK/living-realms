@@ -47,6 +47,25 @@ final class CitizenIdleRoamTest {
     }
 
     @Test
+    void nativeDaylightOverridesSessionPhaseWithoutChangingMonotonicPause() {
+        for (long tick = 13000; tick < 14000; tick += 13) {
+            assertEquals(CitizenIdleRoam.pause(ID, tick) * 2,
+                    CitizenIdleRoam.pause(ID, tick, CitizenLifeProfile.Stage.INFANT, false));
+            assertEquals(CitizenIdleRoam.pause(ID, tick),
+                    CitizenIdleRoam.pause(ID, tick, CitizenLifeProfile.Stage.INFANT, true));
+        }
+        int greetings = 0;
+        for (long tick = 13000; tick < 14000; tick++) {
+            assertFalse(CitizenIdleRoam.socialTurn(ID, tick, true));
+            if (CitizenIdleRoam.socialTurn(ID, tick, false)) greetings++;
+        }
+        assertTrue(greetings > 100 && greetings < 400);
+        assertFalse(CitizenIdleRoam.socialTurn(ID, -1, false));
+        assertEquals(CitizenIdleRoam.pause(ID, 0),
+                CitizenIdleRoam.pause(ID, 0, CitizenLifeProfile.Stage.CHILD, true));
+    }
+
+    @Test
     void socialTurnsAreOccasionalDeterministicAndDaytimeOnly() {
         int count = 0;
         for (long tick = 0; tick < 1024; tick++) {

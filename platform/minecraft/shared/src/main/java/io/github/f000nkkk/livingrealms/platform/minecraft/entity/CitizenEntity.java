@@ -470,6 +470,10 @@ public final class CitizenEntity extends PathfinderMob {
     @Override
     public void aiStep() {
         super.aiStep();
+        // Clear an active transient rest cue on the native day boundary, even
+        // when the founder has left the settlement. No world scan or new task.
+        if (entityData.get(REST_VISUAL) != 0L && level() instanceof ServerLevel daylight
+                && !MinecraftCitizenDaylight.night(daylight)) stopRestVisual();
         if (level() instanceof ServerLevel && (workProp() == WorkProp.EATING || workProp() == WorkProp.FEEDING)
                 && tickCount - mealCueStart >= MEAL_CUE_TICKS) showWorkProp(WorkProp.NONE);
         if (projectionSettlement == null || !isAlive() || isRemoved()
@@ -639,8 +643,8 @@ public final class CitizenEntity extends PathfinderMob {
     }
 
     public void beginRestVisual() {
-        if (!(level() instanceof ServerLevel) || !isAlive() || projectionSettlement == null
-                || workProp() != WorkProp.NONE
+        if (!(level() instanceof ServerLevel daylight) || !MinecraftCitizenDaylight.night(daylight)
+                || !isAlive() || projectionSettlement == null || workProp() != WorkProp.NONE
                 || CitizenAttention.hitActive(entityData.get(ATTENTION), level().getGameTime())) return;
         stopGreetingVisual();
         entityData.set(REST_VISUAL, CitizenRestPose.cue(level().getGameTime()));

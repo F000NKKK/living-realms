@@ -55,6 +55,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.MinecraftCitizenDaylight;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -2922,7 +2923,7 @@ public final class MinecraftRealmZones {
             if (activeCitizenSteps.containsKey(route.citizen())) {
                 continue;
             }
-            if (route.home() != null && !CitizenHomeRest.night(uiTick)) {
+            if (route.home() != null && !MinecraftCitizenDaylight.night(player.level())) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 continue;
             }
@@ -4411,8 +4412,10 @@ public final class MinecraftRealmZones {
         if (schoolDuty(citizen) && studyAreas instanceof Some<MinecraftStudyAreas>(var registry)
                 && registry.entry(settlement.id()).isSomeAnd(area -> state.position().isSomeAnd(area.bounds()::contains))) return;
         var stage = projection.hasAppearance() ? projection.visualStage() : CitizenLifeProfile.Stage.ADULT;
-        projection.deferIdleRoamUntil(uiTick + CitizenIdleRoam.pause(citizen, uiTick, stage));
-        if (CitizenIdleRoam.socialTurn(citizen, uiTick) && !schoolDuty(citizen)
+        boolean night = MinecraftCitizenDaylight.night(player.level());
+        if (!night) projection.stopRestVisual();
+        projection.deferIdleRoamUntil(uiTick + CitizenIdleRoam.pause(citizen, uiTick, stage, night));
+        if (CitizenIdleRoam.socialTurn(citizen, uiTick, night) && !schoolDuty(citizen)
                 && offerIdleGreeting(player, settlement, projection)) return;
         lastCitizenPathTick = uiTick;
         var adapter = citizenProjectionAdapter(player, settlement, anchor);
@@ -4421,7 +4424,7 @@ public final class MinecraftRealmZones {
         var occupied = occupiedRouteCells(residents, citizen, start);
         addStudySeats(settlement.dimension(), citizen, occupied);
         var path = new MinecraftCitizenPathProbe(player.level(), player, occupied);
-        if (CitizenHomeRest.night(uiTick) && offerHomeRest(player, settlement, anchor, projection, start, residents, occupied, path)) return;
+        if (night && offerHomeRest(player, settlement, anchor, projection, start, residents, occupied, path)) return;
         projection.stopRestVisual();
         CitizenIdleRoam.choose(citizen, uiTick / CITIZEN_PROJECTION_INTERVAL_TICKS, anchor, start, settlement.territory(),
                 point -> !citizenMotionReservations.covers(settlement.dimension(), point)

@@ -44,8 +44,10 @@ the first playable-alpha gate.
 - Work and projection paths still depend on the founder's presence and location
   in several places. Verify normal play when moving away and returning; no
   technical player intervention is acceptable.
-- Night rest currently uses a session-relative simulation tick; verify and
-  align it with Minecraft daylight before acceptance.
+- Night rest now reads the native dimension daylight clock rather than the
+  session tick. Verify ordinary sunrise, sleep skip, save/reload and paused
+  daylight in game; fixed-time/no-skylight dimensions do not schedule night visits.
+  The existing standing rest animation is not yet a full bed-sleep implementation.
 - Confirm installed JAR, runtime behavior and reproducible evidence before
   publishing. Resolve licensing before redistribution.
 

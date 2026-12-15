@@ -13,6 +13,7 @@ For each development increment, update this file in the same commit, split the a
 ## Release priority: Alpha 0.1 (Fabric first)
 
 - [x] Enable ordinary resident idle movement, social activity, nighttime home visits and idle blocked-rest recovery without the experimental flag. Keep busy workers, active transport and intermediate poses out of idle recovery. Add eligibility regression test. In-game verification pending.
+- [x] Drive ordinary home visits, daytime greetings and age-related idle pauses by the native dimension daylight clock; keep monotonic scheduling independent, cancel home routes at a safe step boundary after dawn and clear active rest cues on entity ticks. Fixed-time/no-skylight dimensions have no artificial night. Core regression added; native verification and actual bed sleep remain open.
 - [ ] Execute the [Alpha acceptance checklist](docs/alpha-acceptance.md) on an ordinary Fabric client with default settings; fix blockers before tagging a release. Record actual build, installation, save/reload and gameplay evidence. Do not equate implementation with acceptance.
 - [ ] Complete command-free founding, starter material supply and autonomous construction/food/rest cycle; remove remaining player-dependent recovery and resolve unsafe transport retirement before using generic logistics as a release dependency.
 

@@ -42,9 +42,14 @@ public final class CitizenIdleRoam {
 
     /** Age changes the frequency of free daytime movement, never route speed or work. */
     public static int pause(UUID citizen, long attemptTick, CitizenLifeProfile.Stage stage) {
+        return pause(citizen, attemptTick, stage, CitizenHomeRest.night(attemptTick));
+    }
+
+    /** Native day/night is independent of the monotonic scheduling tick. */
+    public static int pause(UUID citizen, long attemptTick, CitizenLifeProfile.Stage stage, boolean night) {
         requireNonNull(stage);
         int ordinary = pause(citizen, attemptTick);
-        if (CitizenHomeRest.night(attemptTick)) return ordinary;
+        if (night) return ordinary;
         return switch (stage) {
             case INFANT -> ordinary * 2;
             case CHILD -> ordinary * 2 / 3;
@@ -65,8 +70,12 @@ public final class CitizenIdleRoam {
 
     /** Occasional daytime greetings, independent of movement direction and pause. */
     public static boolean socialTurn(UUID citizen, long attemptTick) {
+        return socialTurn(citizen, attemptTick, CitizenHomeRest.night(attemptTick));
+    }
+
+    public static boolean socialTurn(UUID citizen, long attemptTick, boolean night) {
         requireNonNull(citizen);
-        return attemptTick >= 0 && !CitizenHomeRest.night(attemptTick)
+        return attemptTick >= 0 && !night
                 && sample(citizen, attemptTick ^ 0xA0761D6478BD642FL, 4) == 0;
     }
 
