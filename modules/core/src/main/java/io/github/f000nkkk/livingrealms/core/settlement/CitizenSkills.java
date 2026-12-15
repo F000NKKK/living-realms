@@ -51,12 +51,14 @@ public record CitizenSkills(long packed) {
      * Equal experience selects the lower stable field offset. */
     public Option<Trade> specialization() {
         Trade best = null;
-        int highest = 99;
+        // Score the stored field offset as a secondary key. Six low bits
+        // suffice for all offsets, so one XP always outranks any tie-break.
+        int highest = (99 << 6) | 63;
         for (var trade : Trade.values()) {
-            int xp = experience(trade);
-            if (xp > highest || (xp == highest && best != null && trade.shift < best.shift)) {
+            int score = (experience(trade) << 6) | (63 - trade.shift);
+            if (score > highest) {
                 best = trade;
-                highest = xp;
+                highest = score;
             }
         }
         return best == null ? none() : some(best);

@@ -1086,6 +1086,59 @@ final class WorldCheckpointTest {
     }
 
     @Test
+    void familyObservationCheckpointRefusalReleasesEarlierStagingAndAllowsRetry() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var folder = Files.createDirectory(directory.resolve("family-checkpoint-" + backend));
+            var zonePath = folder.resolve("zones.lrzn");
+            var knowledgePath = folder.resolve("knowledge.lrkr");
+            var settlementPath = folder.resolve("settlements.lrzn");
+            var citizenPath = folder.resolve("citizens.lrsp");
+            var memory = new MemoryBudget(1 << 20);
+            var staging = new MemoryBudget(65536);
+            var samples = new MemoryBudget(16);
+            try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, samples);
+                 var settlements = settlements(settlementPath, memory);
+                 var citizens = WorldSpatialCitizenSession.open(citizenPath, settlements, memory, backend, spatialConfiguration())) {
+                capture(zones, knowledge, create(zones));
+                assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+                assertTrue(citizens.ensureInitialCrew(ID).isOk());
+                var mother = CitizenWorldContracts.initialIdentity(ID, 0);
+                var father = CitizenWorldContracts.initialIdentity(ID, 2);
+                var checkpoint = WorldCheckpoint.forSpatial(zones, knowledge, knowledgePath, staging,
+                        settlements, citizens, none());
+                var report = citizens.planFamilies(42, 4, (a, b) -> a.equals(mother) && b.equals(father), id -> {
+                    var failure = assertInstanceOf(WorldCheckpoint.CitizenFailure.class,
+                            checkpoint.request().err().toOptional().orElseThrow());
+                    assertEquals("Family planning observation still in progress", failure.cause().getMessage());
+                    assertEquals(0, staging.reservedBytes());
+                    assertTrue(checkpoint.awaitPending().isOk());
+                    assertFalse(Files.exists(zonePath));
+                    assertFalse(Files.exists(knowledgePath));
+                    assertFalse(Files.exists(settlementPath));
+                    assertFalse(Files.exists(citizenPath));
+                    return true;
+                });
+                assertEquals(1, report.scheduled());
+                assertEquals(1, citizens.pendingBirths());
+                checkpoint.finish();
+                assertEquals(0, staging.reservedBytes());
+                assertFalse(citizens.isDirty());
+                assertFalse(settlements.isDirty());
+                assertFalse(zones.isDirty());
+                assertFalse(knowledge.isDirty());
+            }
+            assertEquals(0, samples.reservedBytes());
+            assertEquals(0, memory.reservedBytes());
+            try (var settlements = settlements(settlementPath, memory);
+                 var citizens = WorldSpatialCitizenSession.open(citizenPath, settlements, memory, backend, spatialConfiguration())) {
+                assertEquals(4, citizens.count());
+                assertEquals(1, citizens.pendingBirths());
+            }
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
     void exceptionalWorkerCompletionReleasesSpatialTicketAndKeepsRevisionDirty() throws IOException {
         var zonePath = directory.resolve("zones.lrzn");
         var knowledgePath = directory.resolve("knowledge.lrkr");

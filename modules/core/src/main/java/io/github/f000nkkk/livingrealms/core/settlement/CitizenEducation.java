@@ -81,11 +81,12 @@ public record CitizenEducation(long packed) {
     /** Prefer the strongest evidenced subject, with stable field order on ties. */
     public Option<CitizenSkills.Trade> strongestSubject() {
         CitizenSkills.Trade best = null;
-        int xp = 0;
+        // Zero XP is never a subject; stable field order resolves equal XP.
+        int score = 63;
         for (var trade : CitizenSkills.Trade.values()) {
-            int candidate = taughtExperience(trade);
-            if (candidate > xp || (candidate > 0 && candidate == xp && shift(trade) < shift(best))) {
-                xp = candidate;
+            int candidate = (taughtExperience(trade) << 6) | (63 - shift(trade));
+            if (candidate > score) {
+                score = candidate;
                 best = trade;
             }
         }
