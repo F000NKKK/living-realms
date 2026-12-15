@@ -28,7 +28,7 @@ public final class CitizenTransportOrders {
     public static final ScopedWorkQuota.Limits DEFAULT_LIMITS = new ScopedWorkQuota.Limits(32768, 4096, 256, 1);
 
     public enum Priority { URGENT, NORMAL, LOW }
-    public enum Phase { QUEUED, TO_SOURCE, CARRYING, RECOVERY, UNCERTAIN, DELIVERY_CONFIRMED }
+    public enum Phase { QUEUED, TO_SOURCE, CARRYING, RECOVERY, UNCERTAIN, DELIVERY_CONFIRMED, RELEASE_CONFIRMED }
     public enum Transfer { PICKUP, DEPOSIT }
     public enum NativeOutcome { APPLIED, NO_EFFECT, UNCERTAIN }
 
@@ -134,6 +134,21 @@ public final class CitizenTransportOrders {
         return Optional.of(replace(expected, expected.worker(), Phase.DELIVERY_CONFIRMED));
     }
 
+    /**
+     * Host has authenticated the exact durable completion and persisted released
+     * native cells. Record that fact without freeing the logical worker/endpoints.
+     * A separate durable checkpoint and restart-safe journal retirement must follow.
+     */
+    public synchronized Optional<Ticket> confirmReleasedDeposit(Ticket expected,
+            CitizenTransportJournal.Selection selected) {
+        if (expected == null || selected == null || selected.transfer() != Transfer.DEPOSIT
+                || !held(expected, Phase.DELIVERY_CONFIRMED)
+                || !expected.order().equals(selected.order()) || !expected.worker().equals(selected.worker())) {
+            return Optional.empty();
+        }
+        return Optional.of(replace(expected, expected.worker(), Phase.RELEASE_CONFIRMED));
+    }
+
     /** Includes quarantined and confirmed-but-not-retired workers. */
     public synchronized boolean ownsWorker(UUID worker) {
         return workers.containsKey(worker);
@@ -166,6 +181,12 @@ public final class CitizenTransportOrders {
             // These counts reconstruct logical claims, not proof of available physical stock.
             var ticket = domain.assign(order.id(), row.worker(), order.units(), order.units(), order.units());
             if (ticket.isEmpty()) return Optional.empty();
+            // A saved release-confirmed row is an inert retirement candidate only.
+            // Keep every logical claim. It cannot authorize cleanup or transfer replay.
+            if (row.phase() == Phase.RELEASE_CONFIRMED) {
+                domain.replace(ticket.orElseThrow(), row.worker(), Phase.RELEASE_CONFIRMED);
+                continue;
+            }
             domain.replace(ticket.orElseThrow(), row.worker(), Phase.UNCERTAIN);
             // A confirmed in-memory delivery is not proof of durable native custody.
             // Re-observe the independently selected deposit after cold restore.

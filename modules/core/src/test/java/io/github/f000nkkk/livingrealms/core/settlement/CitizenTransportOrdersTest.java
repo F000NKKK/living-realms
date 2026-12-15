@@ -429,7 +429,24 @@ final class CitizenTransportOrdersTest {
         assertEquals(selected, restored.recoverySelection(reopened).orElseThrow());
         assertTrue(restored.ownsWorker(worker));
         assertTrue(restored.recoverConfirmedDeposit(confirmed, selected).isEmpty());
-        assertTrue(restored.recoverConfirmedDeposit(reopened, selected).isPresent());
+        var reconfirmed = restored.recoverConfirmedDeposit(reopened, selected).orElseThrow();
+        assertTrue(restored.confirmReleasedDeposit(confirmed, selected).isEmpty());
+        assertTrue(restored.confirmReleasedDeposit(reconfirmed,
+                new CitizenTransportJournal.Selection(a, worker, pickup)).isEmpty());
+        assertTrue(restored.confirmReleasedDeposit(reconfirmed,
+                new CitizenTransportJournal.Selection(a, id(91), deposit)).isEmpty());
+        var released = restored.confirmReleasedDeposit(reconfirmed, selected).orElseThrow();
+        assertEquals(CitizenTransportOrders.Phase.RELEASE_CONFIRMED, released.phase());
+        assertTrue(restored.confirmReleasedDeposit(reconfirmed, selected).isEmpty());
+        assertTrue(restored.ownsWorker(worker));
+        assertTrue(restored.holdPublication(released, pickup).isEmpty());
+        assertTrue(restored.holdPublication(released, deposit).isEmpty());
+        assertFalse(restored.deposited(released, 3));
+        assertFalse(restored.interrupt(released));
+        var again = CitizenTransportOrders.restore(restored.limits(), restored.snapshot()).orElseThrow();
+        assertEquals(CitizenTransportOrders.Phase.RELEASE_CONFIRMED, again.current(a.id()).orElseThrow().phase());
+        assertTrue(again.ownsWorker(worker));
+        assertTrue(again.assign(overlap.id(), id(92), 3, 3, 3).isEmpty());
     }
 
     @Test

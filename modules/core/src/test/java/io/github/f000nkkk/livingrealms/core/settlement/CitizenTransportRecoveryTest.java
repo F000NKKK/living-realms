@@ -175,6 +175,23 @@ final class CitizenTransportRecoveryTest {
     }
 
     @Test
+    void releasedCheckpointRemainsInertDuringColdReconciliation() throws IOException {
+        var a = order(1);
+        write(a, 90, PICKUP);
+        write(a, 90, DEPOSIT);
+        var released = new CitizenTransportOrders.SavedOrder(a, id(90),
+                CitizenTransportOrders.Phase.RELEASE_CONFIRMED);
+        var rows = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(released));
+        assertEquals(List.of(released), rows);
+        var restored = CitizenTransportOrders.restore(LIMITS, rows).orElseThrow();
+        var ticket = restored.current(a.id()).orElseThrow();
+        assertEquals(CitizenTransportOrders.Phase.RELEASE_CONFIRMED, ticket.phase());
+        assertTrue(restored.ownsWorker(id(90)));
+        assertTrue(restored.holdPublication(ticket, DEPOSIT).isEmpty());
+        assertTrue(restored.recoverySelection(ticket).isEmpty());
+    }
+
+    @Test
     void confirmedDepositCheckpointSelectsReobservationButNeverRetiresOrReplays() throws IOException {
         var a = order(1);
         write(a, 90, PICKUP);

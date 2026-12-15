@@ -150,19 +150,22 @@ final class MinecraftTransportArchive extends SavedData {
         private final String evidenceIdentity;
         private final Path journal;
         private final int dataVersion;
+        private final CitizenTransportOrders.Phase phase;
 
         private PhysicalEvidence(CitizenTransportJournal.Selection selected, String evidenceIdentity,
-                Path journal, int dataVersion) {
+                Path journal, int dataVersion, CitizenTransportOrders.Phase phase) {
             this.selected = selected;
             this.evidenceIdentity = evidenceIdentity;
             this.journal = journal.toAbsolutePath().normalize();
             this.dataVersion = dataVersion;
+            this.phase = phase;
         }
 
         CitizenTransportJournal.Selection selected() { return selected; }
         String evidenceIdentity() { return evidenceIdentity; }
         Path journal() { return journal; }
         int dataVersion() { return dataVersion; }
+        CitizenTransportOrders.Phase phase() { return phase; }
     }
 
     /**
@@ -172,10 +175,33 @@ final class MinecraftTransportArchive extends SavedData {
      */
     static Optional<PhysicalEvidence> forceConfirmedDelivery(Path dataDirectory, int dataVersion,
             Path journal, CitizenTransportJournal.Selection selected, DirectorySync host) throws IOException {
+        return forceDeliveryPhase(dataDirectory, dataVersion, journal, selected,
+                CitizenTransportOrders.Phase.DELIVERY_CONFIRMED, host);
+    }
+
+    /** Distinct post-release checkpoint proof; not interchangeable with pre-release proof. */
+    static Optional<PhysicalEvidence> forceReleasedDelivery(Path dataDirectory, int dataVersion,
+            Path journal, CitizenTransportJournal.Completion expected, DirectorySync host) throws IOException {
+        var selected = expected.selected();
+        if (dataVersion != expected.dataVersion()
+                || !expected.equals(CitizenTransportJournal.inspectCompletion(journal, selected, dataVersion))) {
+            return Optional.empty();
+        }
+        var proof = forceDeliveryPhase(dataDirectory, dataVersion, journal, selected,
+                CitizenTransportOrders.Phase.RELEASE_CONFIRMED, host);
+        if (!expected.equals(CitizenTransportJournal.inspectCompletion(journal, selected, dataVersion))) {
+            return Optional.empty();
+        }
+        return proof.filter(p -> expected.evidenceIdentity().equals(p.evidenceIdentity()));
+    }
+
+    private static Optional<PhysicalEvidence> forceDeliveryPhase(Path dataDirectory, int dataVersion,
+            Path journal, CitizenTransportJournal.Selection selected, CitizenTransportOrders.Phase phase,
+            DirectorySync host) throws IOException {
         if (selected.transfer() != CitizenTransportOrders.Transfer.DEPOSIT) return Optional.empty();
         var file = ID.withSuffix(".dat").resolveAgainst(dataDirectory);
         byte[] before = CitizenTransportJournal.loadForReview(journal, selected);
-        if (!matchesConfirmedDelivery(file, dataVersion, selected)) return Optional.empty();
+        if (!matchesDeliveryPhase(file, dataVersion, selected, phase)) return Optional.empty();
         try (var channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE,
                 LinkOption.NOFOLLOW_LINKS)) {
             channel.force(true);
@@ -184,15 +210,15 @@ final class MinecraftTransportArchive extends SavedData {
             throw new IOException("Transport checkpoint directory durability is unsupported");
         }
         byte[] after = CitizenTransportJournal.loadForReview(journal, selected);
-        if (!Arrays.equals(before, after) || !matchesConfirmedDelivery(file, dataVersion, selected)) {
+        if (!Arrays.equals(before, after) || !matchesDeliveryPhase(file, dataVersion, selected, phase)) {
             return Optional.empty();
         }
         return Optional.of(new PhysicalEvidence(selected, CitizenTransportJournal.evidenceIdentity(before),
-                journal, dataVersion));
+                journal, dataVersion, phase));
     }
 
-    private static boolean matchesConfirmedDelivery(Path file, int version,
-            CitizenTransportJournal.Selection selected) throws IOException {
+    private static boolean matchesDeliveryPhase(Path file, int version,
+            CitizenTransportJournal.Selection selected, CitizenTransportOrders.Phase phase) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > FILE_LIMIT) {
             return false;
         }
@@ -203,7 +229,7 @@ final class MinecraftTransportArchive extends SavedData {
             if (data == null) return false;
             var archive = CODEC.parse(NbtOps.INSTANCE, data).result().orElse(null);
             var expected = new CitizenTransportOrders.SavedOrder(selected.order(), selected.worker(),
-                    CitizenTransportOrders.Phase.DELIVERY_CONFIRMED);
+                    phase);
             return archive != null && archive.rows.contains(expected);
         } catch (RuntimeException failure) {
             throw new IOException("Cannot decode saved transport checkpoint", failure);

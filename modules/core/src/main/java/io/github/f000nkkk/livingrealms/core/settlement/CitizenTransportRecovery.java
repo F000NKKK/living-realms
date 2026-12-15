@@ -145,6 +145,11 @@ public final class CitizenTransportRecovery {
         Optional<CitizenTransportOrders.Transfer> direction = Optional.empty();
         // A confirmed delivery checkpoint is a selection for re-observation, not a
         // proof of persisted stock or permission to retire. Never reinterpret it as pickup.
+        // Retain the inert post-release checkpoint even if journal cleanup was
+        // interrupted. It is not a permission to release the logical assignment.
+        if (row.phase() == RELEASE_CONFIRMED) {
+            return row;
+        }
         if (row.phase() == DELIVERY_CONFIRMED) {
             return new CitizenTransportOrders.SavedOrder(row.order(), candidate.worker(), UNCERTAIN,
                     deposit == null ? Optional.empty() : Optional.of(deposit.transfer()));

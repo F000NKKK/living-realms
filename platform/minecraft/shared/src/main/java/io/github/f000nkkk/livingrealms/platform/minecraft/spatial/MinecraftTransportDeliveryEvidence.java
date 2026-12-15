@@ -47,6 +47,7 @@ final class MinecraftTransportDeliveryEvidence {
         var journal = CitizenTransportSealing.intentPath(worldRoot, selected).toAbsolutePath().normalize();
         if (!selected.equals(stock.selected()) || !selected.equals(cargo.selected())
                 || !selected.equals(checkpoint.selected())
+                || checkpoint.phase() != CitizenTransportOrders.Phase.DELIVERY_CONFIRMED
                 || !stock.evidenceIdentity().equals(cargo.evidenceIdentity())
                 || !stock.evidenceIdentity().equals(checkpoint.evidenceIdentity())
                 || !journal.equals(stock.journal()) || !journal.equals(cargo.journal())
@@ -89,6 +90,21 @@ final class MinecraftTransportDeliveryEvidence {
         CitizenTransportJournal.Completion seal(DirectorySync host) throws IOException {
             return CitizenTransportJournal.sealCompletion(journal, selected, dataVersion, evidenceIdentity, host);
         }
+    }
+
+    /**
+     * Owner-side transition after the native release was durably saved. A
+     * completion receipt from another journal, ticket or world cannot advance
+     * the order. The caller still owns live custody revalidation and write exclusion.
+     */
+    Optional<CitizenTransportOrders.Ticket> confirmReleased(CitizenTransportOrders expected,
+            CitizenTransportJournal.Completion completion, MinecraftSavedTransportCargo.ReleasedEvidence released) {
+        if (!isCurrent(expected) || released == null || completion == null
+                || !completion.equals(released.completion())
+                || !selected.equals(completion.selected()) || dataVersion != completion.dataVersion()
+                || !evidenceIdentity.equals(completion.evidenceIdentity())
+                || !journal.equals(released.journal())) return Optional.empty();
+        return expected.confirmReleasedDeposit(ticket, selected);
     }
 
     CitizenTransportJournal.Selection selected() { return selected; }

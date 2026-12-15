@@ -1730,6 +1730,27 @@ final class MinecraftSavedShelterObservationTest {
             return DirectorySync.Outcome.FORCED;
         }).isEmpty());
         writeTransportSavedData(checkpointFile, confirmedData);
+        var completion = joined.completionWrite().seal(sync);
+        assertTrue(MinecraftTransportArchive.forceReleasedDelivery(directory, VERSION, journal, completion, sync).isEmpty());
+        var emptyPockets = new CompoundTag();
+        emptyPockets.put("residents", new ListTag());
+        writeTransportSavedData(pocketFile, emptyPockets);
+        var released = io.github.f000nkkk.livingrealms.platform.minecraft.entity.MinecraftSavedTransportCargo
+                .forceReleasedDeposit(directory, VERSION, journal, completion, registries, sync).orElseThrow();
+        assertTrue(joined.confirmReleased(restored, completion, released).isEmpty());
+        var releaseTicket = joined.confirmReleased(domain, completion, released).orElseThrow();
+        assertEquals(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Phase.RELEASE_CONFIRMED,
+                releaseTicket.phase());
+        assertTrue(domain.ownsWorker(selected.worker()));
+        assertTrue(joined.confirmReleased(domain, completion, released).isEmpty());
+        archive.capture(domain);
+        writeTransportSavedData(checkpointFile, MinecraftTransportArchive.CODEC.encodeStart(NbtOps.INSTANCE, archive)
+                .getOrThrow());
+        var releasedCheckpoint = MinecraftTransportArchive.forceReleasedDelivery(directory, VERSION, journal, completion, sync)
+                .orElseThrow();
+        assertEquals(releaseTicket.phase(), releasedCheckpoint.phase());
+        assertTrue(MinecraftTransportArchive.forceConfirmedDelivery(directory, VERSION, journal, selected, sync).isEmpty());
+        assertEquals(completion.evidenceIdentity(), releasedCheckpoint.evidenceIdentity());
         assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceTransportStock(
                 directory, VERSION, WORLD, journal, selected, registries, ignored -> DirectorySync.Outcome.UNSUPPORTED));
         write(0, 0, chunk(0, 0, barrelState(), null, list(barrel(point, list(stack(3, 32), stack(7, 1))))));
