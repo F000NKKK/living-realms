@@ -24,6 +24,12 @@ public final class CitizenIdleRoam {
 
     private CitizenIdleRoam() {}
 
+    /** Ordinary idle movement must never compete with held work or an intermediate stance.
+     * No diagnostic or experimental setting participates in gameplay eligibility. */
+    public static boolean eligible(int restOffset, boolean projectionReady, boolean busy) {
+        return restOffset == 0 && projectionReady && !busy;
+    }
+
     /** Positive phase offset inside the bounded projection turn, not a world query. */
     public static int startDelay(UUID citizen, long projectionTurn) {
         return MIN_START_DELAY + sample(citizen, projectionTurn, MAX_START_DELAY - MIN_START_DELAY + 1);

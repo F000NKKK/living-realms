@@ -17,6 +17,15 @@ final class CitizenIdleRoamTest {
     private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(-32, 0, -32), new BlockPoint(32, 319, 32));
 
     @Test
+    void ordinaryIdleEligibilityRequiresStableRestAndFreeWorker() {
+        assertTrue(CitizenIdleRoam.eligible(0, true, false));
+        assertFalse(CitizenIdleRoam.eligible(0, true, true));
+        assertFalse(CitizenIdleRoam.eligible(0, false, false));
+        assertFalse(CitizenIdleRoam.eligible(1, true, false));
+        assertFalse(CitizenIdleRoam.eligible(-1, true, false));
+    }
+
+    @Test
     void ageVariesOnlyDaytimeIdlePauseAndChildPeers() {
         for (long tick = 0; tick < 1024; tick += 13) {
             int ordinary = CitizenIdleRoam.pause(ID, tick);

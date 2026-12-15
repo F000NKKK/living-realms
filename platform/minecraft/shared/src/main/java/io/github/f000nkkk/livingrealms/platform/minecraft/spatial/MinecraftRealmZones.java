@@ -4377,9 +4377,9 @@ public final class MinecraftRealmZones {
 
     private boolean canRoamNow(CitizenPosition.State state, CitizenEntity projection) {
         var citizen = state.identity().citizen();
-        return ExperimentalFeatures.enabled() && state.restOffset() == 0 && projection.idleRoamReady(uiTick)
-                && !activeCitizenSteps.containsKey(citizen) && (lessons == null || !lessons.busy(citizen))
-                && !visitingSchool(citizen) && !busyOutsideLesson(citizen);
+        // Ordinary resident life is part of the default gameplay loop, not a debug feature.
+        return CitizenIdleRoam.eligible(state.restOffset(), projection.idleRoamReady(uiTick),
+                activeCitizenSteps.containsKey(citizen) || busyForWork(citizen));
     }
 
     /** No scans before the due tick. Recheck actual authority, body and route after the pause. */
@@ -4536,7 +4536,13 @@ public final class MinecraftRealmZones {
             MinecraftCitizenProjection adapter, CitizenEntity existing) {
         var settlement = candidate.settlement();
         var citizen = candidate.state().identity().citizen();
-        if (!ExperimentalFeatures.enabled() || activeCitizenRoutes.containsKey(citizen)) return;
+        // Never reinterpret a live work or movement position as an idle blocked rest.
+        // An ordinary blocked resident may recover without a diagnostic switch.
+        if (activeCitizenSteps.containsKey(citizen) || activeCitizenRoutes.containsKey(citizen)
+                || (transportRoutes != null && transportRoutes.owns(citizen))
+                || (transportOrders != null && transportOrders.ownsWorker(citizen))
+                || busyOutsideLesson(citizen) || (lessons != null && lessons.busy(citizen))
+                || visitingSchool(citizen) || schoolDuty(citizen)) return;
         var expected = candidate.state().rest().toOptional().orElseThrow();
         var occupied = new java.util.HashSet<BlockPoint>();
         for (var state : citizens.positionedCitizens(settlement.id())) {

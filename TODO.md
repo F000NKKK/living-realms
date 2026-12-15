@@ -10,6 +10,12 @@ For each development increment, update this file in the same commit, split the a
 
 - Backward compatibility is not a requirement during alpha. Prefer the current authoritative schema and clean interfaces to migration adapters for obsolete alpha formats. Preserve validation, explicit failure on unsupported data, and normal save/reload within the current version. Do not silently erase incompatible world data.
 
+## Release priority: Alpha 0.1 (Fabric first)
+
+- [x] Enable ordinary resident idle movement, social activity, nighttime home visits and idle blocked-rest recovery without the experimental flag. Keep busy workers, active transport and intermediate poses out of idle recovery. Add eligibility regression test. In-game verification pending.
+- [ ] Execute the [Alpha acceptance checklist](docs/alpha-acceptance.md) on an ordinary Fabric client with default settings; fix blockers before tagging a release. Record actual build, installation, save/reload and gameplay evidence. Do not equate implementation with acceptance.
+- [ ] Complete command-free founding, starter material supply and autonomous construction/food/rest cycle; remove remaining player-dependent recovery and resolve unsafe transport retirement before using generic logistics as a release dependency.
+
 ## Current increment: independent builder travel
 
 - [x] Send long flat starter-house work/return candidates to the existing resident route scheduler before searching. A first plan beyond the walk budget or a failed live fallback releases just the candidate; normal stance/exit retry keeps the order. Revalidate each move on the owner thread. Preserve live scaffold routing for short and vertical paths.
