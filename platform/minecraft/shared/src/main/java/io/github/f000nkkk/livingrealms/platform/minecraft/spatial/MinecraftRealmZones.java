@@ -478,9 +478,10 @@ public final class MinecraftRealmZones {
     private record TrailOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement, BlockPoint marker,
             UUID worker, List<TrailTile> tiles, long expires, MemoryReservation memory) {}
     private record WoodTool(BlockPoint berth, MinecraftWorkTools.Slot axe) {}
+    private record WoodSupply(UUID order, BlockPoint rock, BlockPoint bench) {}
     private record WoodOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement, BlockPoint marker,
             UUID worker, Cuboid grove, StarterWoodSearch.Work work, Option<WoodTool> tool,
-            long expires, MemoryReservation memory, boolean followup) {}
+            long expires, MemoryReservation memory, boolean followup, WoodSupply supply) {}
     private record WoodRefill(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint marker, Cuboid grove, BlockPoint stock, long expires) {}
     private record WoodRoute(UUID citizen, CitizenRouteTask approach) {}
@@ -7063,7 +7064,8 @@ public final class MinecraftRealmZones {
 
     private void tickStarterSupply() {
         var run = build;
-        if (starterWorkshop != null || lastCitizenPathTick == uiTick || settlements.isDirty() || citizens.isDirty()) return;
+        if (starterWorkshop != null || wood != null || woodHaul != null || starterCraft != null
+                || lastCitizenPathTick == uiTick || settlements.isDirty() || citizens.isDirty()) return;
         if (run == null || run.quarry == null || run.ordinal >= run.count) {
             tickStarterReserve();
             return;
@@ -7124,15 +7126,7 @@ public final class MinecraftRealmZones {
 
     private void dispatchSupplyStone(HeldShelter held, StarterSupplyQuarry quarry) {
         var job = held.job();
-        var target = quarry.next(point -> {
-            var rock = MinecraftStarterStone.visibleRock(held.player(), job.settlement().territory(), job.stock(), point);
-            if (rock == null || !supplyRockClear(held.player(), point)) return false;
-            var drop = MinecraftStarterStone.dropFor(rock);
-            if (drop == null) return false;
-            var id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(drop);
-            return StarterShelterBlueprint.MATERIAL.namespace().equals(id.getNamespace())
-                    && StarterShelterBlueprint.MATERIAL.path().equals(id.getPath());
-        });
+        var target = quarry.next(point -> matchingSupplyRock(held, point));
         if (target == null) return;
         var owner = held.player();
         var settlement = job.settlement();
@@ -7140,14 +7134,75 @@ public final class MinecraftRealmZones {
         if (MinecraftWorkTools.forBlock(barrel, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 1).isNone()) {
             // Craft only for a real pending extraction need, and keep the wooden
             // bootstrap's two-log reserve. Never spend construction cobblestone.
-            if (!MinecraftStarterTools.needsStarterPickaxe(barrel)) return;
-            constructionStocks.andThen(stocks -> stocks.workshop(settlement))
-                    .filter(bench -> MinecraftStarterWorkshop.installed(owner, settlement.territory(), job.stock(), bench))
-                    .inspect(bench -> startStarterWorkshop(owner, settlement, job.marker(), bench,
-                            WorkshopTask.WOODEN_PICKAXE, job.token(), true));
+            if (barrel == null) return;
+            var bench = constructionStocks.andThen(stocks -> stocks.workshop(settlement))
+                    .filter(point -> MinecraftStarterWorkshop.installed(owner, settlement.territory(), job.stock(), point))
+                    .toOptional().orElse(null);
+            if (bench == null) return;
+            if (MinecraftStarterTools.needsStarterPickaxe(barrel)) {
+                startStarterWorkshop(owner, settlement, job.marker(), bench,
+                        WorkshopTask.WOODEN_PICKAXE, job.token(), true);
+            } else {
+                var survey = new MinecraftStarterWoodSurvey(owner, settlement.territory());
+                if (survey.stock(job.stock()).isSomeAnd(stock -> MinecraftStarterTools.needsStarterLogs(stock, false))) {
+                    constructionStocks.andThen(stocks -> stocks.grove(settlement))
+                            .filter(grove -> supplyGroveAllowed(held, grove))
+                            .inspect(grove -> surveyStarterWood(owner, settlement, job.marker(), grove, true, true,
+                                    new WoodSupply(job.token(), target, bench)));
+                }
+            }
             return;
         }
         startStarterWorkshop(owner, settlement, job.marker(), target, WorkshopTask.MINE_STONE, job.token());
+    }
+
+    private static boolean matchingSupplyRock(HeldShelter held, BlockPoint point) {
+        var job = held.job();
+        var rock = MinecraftStarterStone.visibleRock(held.player(), job.settlement().territory(), job.stock(), point);
+        if (rock == null || !supplyRockClear(held.player(), point)) return false;
+        var drop = MinecraftStarterStone.dropFor(rock);
+        if (drop == null) return false;
+        var id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(drop);
+        return StarterShelterBlueprint.MATERIAL.namespace().equals(id.getNamespace())
+                && StarterShelterBlueprint.MATERIAL.path().equals(id.getPath());
+    }
+
+    private static boolean groveAvoidsShelter(MinecraftShelterStaging job, Cuboid grove) {
+        return !MinecraftConstructionStocks.overlapsColumns(grove, job.plan().bounds())
+                && !StarterSupplyQuarry.touchesColumn(grove, job.marker())
+                && !StarterSupplyQuarry.touchesColumn(grove, job.refuge())
+                && job.schedule().install().stream().noneMatch(step -> StarterSupplyQuarry.touchesColumn(grove, step.point())
+                        || StarterSupplyQuarry.touchesColumn(grove, step.stance()))
+                && job.schedule().permanent().stream().noneMatch(step -> StarterSupplyQuarry.touchesColumn(grove, step.stance()))
+                && job.schedule().remove().stream().noneMatch(step -> StarterSupplyQuarry.touchesColumn(grove, step.point())
+                        || StarterSupplyQuarry.touchesColumn(grove, step.stance()));
+    }
+
+    /** Saved designations are not permission to fell trees in other active land uses. */
+    private boolean supplyGroveAllowed(HeldShelter held, Cuboid grove) {
+        var job = held.job();
+        var settlement = job.settlement();
+        var marker = job.marker();
+        if (!groveAvoidsShelter(job, grove)
+                || !constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(job.stock()::equals)
+                || !constructionStocks.andThen(stocks -> stocks.grove(settlement)).isSomeAnd(grove::equals)
+                || !(completedHomes instanceof Some<MinecraftHomes>(var homes))
+                || !(farmRegions instanceof Some<MinecraftFarmRegions>(var farms))
+                || !(supplyRegions instanceof Some<MinecraftSupplyRegions>(var supplies))
+                || !(studyAreas instanceof Some<MinecraftStudyAreas>(var schools))) return false;
+        var active = stagedShelters.get(settlement.id());
+        if (active != null && !groveAvoidsShelter(active.job(), grove)) return false;
+        var farm = farms.get(settlement.id());
+        var food = supplies.get(settlement.id());
+        var school = schools.entry(settlement.id()).toOptional().orElse(null);
+        return homes.current(settlement, marker).stream().noneMatch(home ->
+                        MinecraftConstructionStocks.overlapsColumns(grove, home.bounds()))
+                && (farm == null || !farm.matches(settlement, marker)
+                        || !MinecraftConstructionStocks.overlapsColumns(grove, farm.bounds()))
+                && (food == null || !food.matches(settlement, marker)
+                        || !MinecraftConstructionStocks.overlapsColumns(grove, food.bounds()))
+                && (school == null || !school.matches(settlement, marker)
+                        || !MinecraftConstructionStocks.overlapsColumns(grove, school.bounds()));
     }
 
     /** One current settlement demand per live order; refresh from the authorized stock, not failed attempts. */
@@ -7831,27 +7886,40 @@ public final class MinecraftRealmZones {
     /** A cold UI check of wood demand, native observations and both travel legs. */
     private int surveyStarterWood(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint marker, Cuboid grove, boolean harvest, boolean followup) {
+        return surveyStarterWood(player, settlement, marker, grove, harvest, followup, null);
+    }
+
+    private int surveyStarterWood(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, Cuboid grove, boolean harvest, boolean followup, WoodSupply supply) {
         if (harvest && (!privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()
-                || !MinecraftStarterWoodSurvey.dropsEnabled(player))) return settlementFeedback(player, "wood_private");
+                || !MinecraftStarterWoodSurvey.dropsEnabled(player))) return woodFeedback(player, supply, "wood_private");
         if (lastCitizenPathTick == uiTick || (harvest && (wood != null || woodHaul != null || starterCraft != null || starterWorkshop != null || settlements.isDirty() || citizens.isDirty()
-                || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY))) return settlementFeedback(player, "busy");
+                || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY))) return woodFeedback(player, supply, "busy");
         var roots = StarterWoodSearch.roots(grove);
         if (roots.isEmpty() || !settlement.territory().contains(grove.min())
-                || !settlement.territory().contains(grove.max())) return settlementFeedback(player, "wood_selection");
+                || !settlement.territory().contains(grove.max())) return woodFeedback(player, supply, "wood_selection");
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).andThen(survey::stock);
         var residents = citizens.positionedCitizens(settlement.id());
         lastCitizenPathTick = uiTick;
         var checks = new int[1];
         var approach = new WoodRoute[1];
-        return StarterWoodSearch.find(roots, grove, settlement.territory(), stock, MinecraftStarterWoodSurvey.TARGET_LOGS,
+        return StarterWoodSearch.find(roots, grove, settlement.territory(), stock, woodTarget(supply),
                 survey::terrain, (stance, destination) -> {
                     if (checks[0]++ >= MAX_WOOD_ROUTE_CHECKS) return StarterWoodSearch.Access.UNAVAILABLE;
                     return surveyWoodAccess(player, settlement, marker, residents, survey, stance, destination, approach);
-                }).match(work -> harvest ? startWoodWork(player, settlement, marker, grove, work, approach[0], followup)
+                }).match(work -> harvest ? startWoodWork(player, settlement, marker, grove, work, approach[0], followup, supply)
                         : settlementFeedback(player, "wood_survey_ready", work.logCount(),
                         work.root().x(), work.root().y(), work.root().z(), work.stock().x(), work.stock().y(), work.stock().z()),
-                        failure -> settlementFeedback(player, "wood_" + failure.name().toLowerCase(java.util.Locale.ROOT)));
+                        failure -> woodFeedback(player, supply, "wood_" + failure.name().toLowerCase(java.util.Locale.ROOT)));
+    }
+
+    private static int woodTarget(WoodSupply supply) {
+        return supply == null ? MinecraftStarterWoodSurvey.TARGET_LOGS : MinecraftStarterTools.AUTOMATIC_LOG_TARGET;
+    }
+
+    private static int woodFeedback(ServerPlayer player, WoodSupply supply, String message) {
+        return supply == null ? settlementFeedback(player, message) : 0;
     }
 
     private StarterWoodSearch.Access surveyWoodAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
@@ -7912,8 +7980,8 @@ public final class MinecraftRealmZones {
     }
 
     private int startWoodWork(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker,
-            Cuboid grove, StarterWoodSearch.Work work, WoodRoute approach, boolean followup) {
-        if (approach == null) return settlementFeedback(player, "wood_incomplete");
+            Cuboid grove, StarterWoodSearch.Work work, WoodRoute approach, boolean followup, WoodSupply supply) {
+        if (approach == null) return woodFeedback(player, supply, "wood_incomplete");
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var axe = MinecraftWorkTools.forBlock(survey.barrel(work.stock()),
                 net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState(), work.logCount());
@@ -7934,17 +8002,17 @@ public final class MinecraftRealmZones {
                 route = CitizenRouteTask.start(start, berth);
                 break;
             }
-            if (tool.isNone()) return settlementFeedback(player, "wood_no_route");
+            if (tool.isNone()) return woodFeedback(player, supply, "wood_no_route");
         }
         var memory = activeWorldBudget.reserve(WOOD_RETAINED_BYTES);
-        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
+        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return woodFeedback(player, supply, "busy");
         try {
             if (!route.expected().equals(route.goal())
                     && enqueueCitizenRoute(player, settlement, marker, approach.citizen(), route, false) == 0) {
-                return settlementFeedback(player, "busy");
+                return woodFeedback(player, supply, "busy");
             }
             wood = new WoodOrder(player, settlement, marker, approach.citizen(), grove, work, tool,
-                    uiTick + TRAIL_TIMEOUT_TICKS, admitted.value(), followup);
+                    uiTick + TRAIL_TIMEOUT_TICKS, admitted.value(), followup, supply);
             woodFetchingTool = tool.isSome();
             woodStrikeAt = 0;
             woodStrikes = 0;
@@ -8035,8 +8103,9 @@ public final class MinecraftRealmZones {
                 CitizenPathSearch.CONSTRUCTION_RADIUS);
         avoidBuilderOwner(occupied, player, work.stance());
         lastCitizenPathTick = uiTick;
-        boolean exact = StarterWoodSearch.matches(work, job.grove(), settlement.territory(), stock,
-                MinecraftStarterWoodSurvey.TARGET_LOGS, survey::terrain, (stance, destination) ->
+        boolean exact = (job.supply() == null || currentWoodSupply(job, survey))
+                && StarterWoodSearch.matches(work, job.grove(), settlement.territory(), stock,
+                woodTarget(job.supply()), survey::terrain, (stance, destination) ->
                         survey.safeBerth(stance) && !occupied.contains(stance)
                                 ? woodBerth(player, settlement, survey, stance, destination, occupied)
                                 : StarterWoodSearch.Access.BLOCKED);
@@ -8074,18 +8143,36 @@ public final class MinecraftRealmZones {
 
     private boolean liveWoodOrder(WoodOrder job) {
         return uiTick < job.expires() && citizens.canWork(job.settlement().id(), job.worker())
-                && liveWoodScope(job.owner(), job.settlement(), job.marker(), job.grove());
+                && (job.supply() == null ? liveWoodScope(job.owner(), job.settlement(), job.marker(), job.grove())
+                        : liveWoodAuthority(job.owner(), job.settlement(), job.marker()));
     }
 
     private boolean liveWoodScope(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint marker, Cuboid grove) {
+        return liveWoodAuthority(owner, settlement, marker) && selectionBounds(owner).isSomeAnd(grove::equals);
+    }
+
+    private boolean liveWoodAuthority(ServerPlayer owner, SettlementRegistry.Settlement settlement, BlockPoint marker) {
         var pos = owner.blockPosition();
         return privateScaffoldOwner(owner) && owner.mayBuild() && !owner.isSpectator()
                 && dimension(owner.level()).equals(settlement.dimension())
                 && settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
                 && settlements.markerAt(settlement.dimension(), marker).isSomeAnd(settlement::equals)
-                && (foundingMarkerAvailable(owner, marker, true) || foundingMarkerAvailable(owner, marker, false))
-                && selectionBounds(owner).isSomeAnd(grove::equals);
+                && (foundingMarkerAvailable(owner, marker, true) || foundingMarkerAvailable(owner, marker, false));
+    }
+
+    /** Only pre-felling work depends on demand. Already materialized cargo retains its return path. */
+    private boolean currentWoodSupply(WoodOrder job, MinecraftStarterWoodSurvey survey) {
+        var supply = job.supply();
+        var stock = job.work().stock();
+        var barrel = survey.barrel(stock);
+        if (barrel == null || !survey.stock(stock).isSomeAnd(value -> MinecraftStarterTools.needsStarterLogs(value,
+                MinecraftWorkTools.forBlock(barrel, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 1).isSome()))
+                || !constructionStocks.andThen(stocks -> stocks.workshop(job.settlement())).isSomeAnd(supply.bench()::equals)
+                || !MinecraftStarterWorkshop.installed(job.owner(), job.settlement().territory(), stock, supply.bench())) return false;
+        return currentStoneDemand(supply.order(), job.settlement(), (held, quarry) ->
+                held.job().stock().equals(stock) && quarry.area().contains(supply.rock())
+                        && matchingSupplyRock(held, supply.rock()) && supplyGroveAllowed(held, job.grove()));
     }
 
     /** Consume at most one continuation after a verified delivery. No replay or speculative stock credit. */
@@ -8621,19 +8708,28 @@ public final class MinecraftRealmZones {
     /** Fresh demand at the actual craft boundary, not the earlier route admission. */
     private boolean supplyPickaxeDemandCurrent(StarterWorkshopOrder job) {
         if (job.supplyOrder() == null) return true; // Explicitly authorized bootstrap.
-        var held = stagedShelters.get(job.settlement().id());
+        return currentStoneDemand(job.supplyOrder(), job.settlement(),
+                (held, quarry) -> supplyWorkshopTargetCurrent(job, quarry));
+    }
+
+    private boolean currentStoneDemand(UUID order, SettlementRegistry.Settlement settlement,
+            java.util.function.BiPredicate<HeldShelter, StarterSupplyQuarry> targetCurrent) {
+        var held = stagedShelters.get(settlement.id());
         var run = build;
-        if (run != null && job.supplyOrder().equals(run.job) && run.quarry != null
-                && held != null && held.job().token().equals(run.job) && run.ordinal < run.count
-                && currentSupplyQuarry(held.job(), run.quarry) && supplyWorkshopTargetCurrent(job, run.quarry)) {
+        if (run != null && order.equals(run.job) && run.quarry != null
+                && held != null && held.phase() == BuilderPhase.BUILDING_HOME
+                && held.job().token().equals(run.job) && run.ordinal < run.count
+                && currentShelterJob(held, activeServer) && currentSupplyQuarry(held.job(), run.quarry)
+                && targetCurrent.test(held, run.quarry)) {
             var available = inspectStarterStock(held.player(), held.job().settlement(), held.job().stock(),
                     run.selection.approval().requirements()).map(PlacementMaterialAvailability.Line::available);
             return ConstructionSupplyDemand.reconcile(run.supplyScope, run.count - run.ordinal,
                     available, 0, run.supply).ok().isSomeAnd(plan -> plan.dispatch() > 0);
         }
         var reserve = starterReserve;
-        if (!starterReserveCurrent(reserve) || !job.supplyOrder().equals(reserve.finished().job().token())
-                || !supplyWorkshopTargetCurrent(job, reserve.quarry())) return false;
+        if (!starterReserveCurrent(reserve) || !order.equals(reserve.finished().job().token())
+                || !reserve.finished().job().settlement().equals(settlement)
+                || !targetCurrent.test(reserve.finished(), reserve.quarry())) return false;
         var finished = reserve.finished();
         return inspectStarterStock(finished.player(), finished.job().settlement(), finished.job().stock(),
                 finished.selection().orElseThrow().approval().requirements())

@@ -28,6 +28,7 @@ final class MinecraftStarterTools {
     private static final int HEAD_ITEMS = 3;
     private static final int STICKS_FOR_PICKAXE = 2;
     private static final int LOGS = 2;
+    static final int AUTOMATIC_LOG_TARGET = LOGS * 2;
 
     record Output(ItemStack pickaxe, ItemStack planks, ItemStack sticks) {}
     record Slot(int index, ItemStack before, ItemStack after) {}
@@ -51,10 +52,16 @@ final class MinecraftStarterTools {
             var stack = stock.getItem(i);
             if (stack.is(Items.OAK_LOG) && stack.getComponentsPatch().isEmpty()) {
                 logs += stack.getCount();
-                if (logs >= LOGS * 2) return true;
+                if (logs >= AUTOMATIC_LOG_TARGET) return true;
             }
         }
         return false;
+    }
+
+    static boolean needsStarterLogs(io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch.Stock stock,
+            boolean suitableTool) {
+        return !suitableTool && io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch.needsRestock(
+                stock, AUTOMATIC_LOG_TARGET);
     }
 
     static Option<Output> vanilla(ServerLevel world, Tier tier) {

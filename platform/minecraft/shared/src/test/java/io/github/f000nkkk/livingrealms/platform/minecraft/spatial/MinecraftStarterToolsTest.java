@@ -50,6 +50,20 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void timberDemandStopsAtFourLogsOrWhenMiningToolArrives() {
+        var depot = new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(0, 0, 0);
+        for (int logs = 0; logs < 4; logs++) {
+            var stock = new io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch.Stock(depot, logs, 4);
+            assertTrue(MinecraftStarterTools.needsStarterLogs(stock, false));
+            assertFalse(MinecraftStarterTools.needsStarterLogs(stock, true));
+        }
+        assertFalse(MinecraftStarterTools.needsStarterLogs(
+                new io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch.Stock(depot, 4, 64), false));
+        assertFalse(MinecraftStarterTools.needsStarterLogs(
+                new io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch.Stock(depot, 0, 3), false));
+    }
+
+    @Test
     void automaticCraftRechecksDemandAndLogReserveBeforePublication() {
         var bin = new SimpleContainer(stack(Items.OAK_LOG, 2), stack(Items.OAK_LOG, 2),
                 ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY);
