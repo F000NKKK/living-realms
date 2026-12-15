@@ -495,6 +495,7 @@ public final class MinecraftRealmZones {
         private BlockPoint pickup;
         private CitizenEntity carrier;
         private boolean returning;
+        private boolean replanting;
         private net.minecraft.world.phys.Vec3 looseOrigin;
         private BlockPoint berth;
 
@@ -8246,6 +8247,10 @@ public final class MinecraftRealmZones {
         }
         var worker = physical.orElseThrow();
         var survey = new MinecraftStarterWoodSurvey(player, job.settlement().territory());
+        if (haul.replanting) {
+            tickWoodReplant(haul, worker, survey);
+            return;
+        }
         var stock = constructionStocks.andThen(stocks -> stocks.source(job.settlement())).filter(work.stock()::equals)
                 .andThen(survey::stock);
         if (!stock.isSomeAnd(s -> s.freeLogSpace() > 0)) {
@@ -8277,7 +8282,8 @@ public final class MinecraftRealmZones {
                 haul.carrier = null;
                 haul.looseOrigin = null;
             }
-            finishWoodHaul(haul, haul.stored == haul.looseLogs.size());
+            boolean delivered = haul.stored == haul.looseLogs.size();
+            if (!delivered || !startWoodReplant(haul, worker, survey)) finishWoodHaul(haul, delivered);
             return;
         }
         if (uiTick < haul.settleBy || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
@@ -8327,6 +8333,70 @@ public final class MinecraftRealmZones {
         haul.reservedDrop = null;
         if (worker.workCargo().getItem(0).getCount() == haul.looseLogs.size()) {
             returnWoodBatch(haul, worker, survey, occupied);
+        }
+    }
+
+    /** Replant only the exact root of a fully delivered automatic harvest. */
+    private boolean woodReplantCurrent(WoodOrder job, MinecraftStarterWoodSurvey survey) {
+        if (job.supply() == null || !liveWoodAuthority(job.owner(), job.settlement(), job.marker())) return false;
+        var held = stagedShelters.get(job.settlement().id());
+        if (held == null || !held.job().token().equals(job.supply().order()) || !currentShelterJob(held, activeServer)) {
+            var reserve = starterReserve;
+            if (!starterReserveCurrent(reserve)
+                    || !reserve.finished().job().token().equals(job.supply().order())) return false;
+            held = reserve.finished();
+        }
+        return supplyGroveAllowed(held, job.grove())
+                && MinecraftStarterReplant.site(job.work(), job.grove(), survey::terrain)
+                && survey.safeBerth(job.work().stance()) && supplyRockClear(job.owner(), job.work().root());
+    }
+
+    private boolean startWoodReplant(WoodHaul haul, CitizenEntity worker, MinecraftStarterWoodSurvey survey) {
+        var job = haul.order;
+        var work = job.work();
+        if (lastCitizenPathTick == uiTick || citizens.isDirty() || settlements.isDirty()
+                || !worker.workCargo().getItem(0).isEmpty()
+                || !StarterWoodSearch.stockAdjacent(haul.berth, work.stock()) || !survey.safeBerth(haul.berth)
+                || !woodReplantCurrent(job, survey)) return false;
+        var barrel = survey.barrel(work.stock());
+        var seed = MinecraftStarterReplant.reserve(barrel).orElse(null);
+        if (seed == null) return false;
+        var occupied = occupiedRouteCells(citizens.positionedCitizens(job.settlement().id()), job.worker(),
+                haul.berth, CitizenPathSearch.CONSTRUCTION_RADIUS);
+        avoidBuilderOwner(occupied, job.owner(), haul.berth);
+        lastCitizenPathTick = uiTick;
+        if (occupied.contains(work.stance()) || findWoodTravel(job.owner(), job.settlement(), haul.berth,
+                work.stance(), occupied).isErr()) return false;
+        if (!worker.prepareWorkCargo() || !MinecraftStarterReplant.pickup(barrel, seed, worker.workCargo())) return false;
+        // A failed route leaves the real sapling in persisted work cargo for normal recovery.
+        if (!haul.berth.equals(work.stance()) && enqueueCitizenRoute(job.owner(), job.settlement(), job.marker(),
+                job.worker(), CitizenRouteTask.start(haul.berth, work.stance()), false) == 0) return false;
+        haul.replanting = true;
+        worker.showWorkItem(worker.workCargo().getItem(0));
+        return true;
+    }
+
+    private void tickWoodReplant(WoodHaul haul, CitizenEntity worker, MinecraftStarterWoodSurvey survey) {
+        var job = haul.order;
+        if (!MinecraftStarterReplant.carried(worker.workCargo())) {
+            finishWoodHaul(haul, true);
+            return;
+        }
+        if (activeCitizenRoutes.containsKey(job.worker()) || activeCitizenSteps.containsKey(job.worker())
+                || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick) return;
+        var rest = new CitizenPosition.Rest(job.work().stance(), 0);
+        try {
+            if (woodReplantCurrent(job, survey) && citizens.matchesRest(job.settlement().id(), job.worker(), rest)
+                    && MinecraftCitizenProjection.atFeet(worker, rest.feet())) {
+                worker.animateWorkStroke();
+                MinecraftStarterReplant.plant(job.owner(), job.work(), worker.workCargo());
+            }
+        } catch (RuntimeException error) {
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm grove replanting", error);
+        } finally {
+            // The timber delivery is complete regardless of the optional planting result.
+            // Any unconsumed sapling remains in the resident's durable cargo slot.
+            finishWoodHaul(haul, true);
         }
     }
 
