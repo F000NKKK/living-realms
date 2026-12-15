@@ -1,9 +1,11 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 
@@ -46,6 +48,7 @@ public final class CitizenTransportRoutes implements AutoCloseable {
     private final Thread owner = Thread.currentThread();
     private final CitizenTransportOrders orders;
     private final LinkedHashMap<UUID, Active> routes = new LinkedHashMap<>();
+    private final LinkedHashSet<UUID> arrivals = new LinkedHashSet<>();
     private boolean closed;
 
     public CitizenTransportRoutes(CitizenTransportOrders orders) {
@@ -87,7 +90,7 @@ public final class CitizenTransportRoutes implements AutoCloseable {
         for (var route : List.copyOf(routes.values())) {
             try {
                 if (!current(route.ticket)) {
-                    routes.remove(route.ticket.worker());
+                    remove(route);
                     closeStep(route);
                     continue;
                 }
@@ -106,13 +109,15 @@ public final class CitizenTransportRoutes implements AutoCloseable {
             if (entry == null) return false;
             var route = entry.getValue();
             routes.put(entry.getKey(), route);
-            if (route.step != null || route.arrived || tick < route.retryAt) continue;
+            if (route.step != null || route.arrived || tick < route.retryAt
+                    || !orders.transferReady(route.ticket)) continue;
             try {
                 var rest = route.host.readyRest().orElse(null);
                 if (rest == null) {
                     route.retryAt = tick + RETRY_TICKS;
                 } else if (rest.equals(route.goal)) {
                     route.arrived = true;
+                    arrivals.add(route.ticket.worker());
                 } else {
                     route.step = route.host.startStep(rest, route.goal).orElse(null);
                     if (route.step == null) route.retryAt = tick + RETRY_TICKS;
@@ -125,18 +130,66 @@ public final class CitizenTransportRoutes implements AutoCloseable {
         return false;
     }
 
-    /** Arrival is only a fresh observation; native pickup/deposit must revalidate it. */
+    /**
+     * Fair bounded arrival handoff. A false result must mean no native transfer
+     * was accepted; keep the route for another owner tick. An accepted detached
+     * publication must return true. A thrown callback is reobserved on a later
+     * turn, never redispatched while a publication is held or the ticket stale.
+     * The callback must not reenter this route coordinator and must use the
+     * domain's publication hold before any detached or native transfer effect.
+     * Returns the number of accepted handoffs, not the number of checks.
+     */
+    public int dispatchArrivals(int limit, Predicate<CitizenTransportOrders.Ticket> dispatch) {
+        checkOwner();
+        requireNonNull(dispatch);
+        if (limit < 0) throw new IllegalArgumentException("Negative arrival budget");
+        int remaining = Math.min(limit, arrivals.size());
+        int accepted = 0;
+        while (!closed && remaining-- > 0) {
+            var cursor = arrivals.iterator();
+            if (!cursor.hasNext()) break;
+            var worker = cursor.next();
+            cursor.remove();
+            var route = routes.get(worker);
+            if (route == null) continue;
+            if (!current(route.ticket)) {
+                route.arrived = false;
+                continue;
+            }
+            arrivals.add(worker);
+            if (attemptArrival(route, dispatch)) accepted++;
+        }
+        return accepted;
+    }
+
+    /** Observation-only compatibility helper; native dispatch should use dispatchArrivals. */
     public boolean takeArrival(CitizenTransportOrders.Ticket ticket) {
         checkOwner();
         if (!current(ticket)) return false;
         var route = routes.get(ticket.worker());
-        if (route == null || route.ticket != ticket || !route.arrived) return false;
-        if (!route.host.readyRest().filter(route.goal::equals).isPresent()) {
-            route.arrived = false;
+        return route != null && route.ticket == ticket && attemptArrival(route, ignored -> true);
+    }
+
+    private boolean attemptArrival(Active route, Predicate<CitizenTransportOrders.Ticket> dispatch) {
+        if (!route.arrived || !orders.transferReady(route.ticket)) return false;
+        try {
+            if (!route.host.readyRest().filter(route.goal::equals).isPresent()) {
+                route.arrived = false;
+                arrivals.remove(route.ticket.worker());
+                return false;
+            }
+            if (!orders.transferReady(route.ticket) || !dispatch.test(route.ticket)) return false;
+            remove(route);
+            return true;
+        } catch (RuntimeException failure) {
+            reportFailure(route, failure);
             return false;
         }
-        routes.remove(ticket.worker());
-        return true;
+    }
+
+    private void remove(Active route) {
+        routes.remove(route.ticket.worker());
+        arrivals.remove(route.ticket.worker());
     }
 
     private boolean current(CitizenTransportOrders.Ticket ticket) {
@@ -163,11 +216,15 @@ public final class CitizenTransportRoutes implements AutoCloseable {
             failure.addSuppressed(secondary);
         }
         route.retryAt = tick + RETRY_TICKS;
+        reportFailure(route, failure);
+    }
+
+    private static void reportFailure(Active route, RuntimeException failure) {
         // Reporting must not prevent unrelated routes from progressing.
         try {
             route.host.failed(failure);
         } catch (RuntimeException reportingFailure) {
-            failure.addSuppressed(reportingFailure);
+            if (failure != reportingFailure) failure.addSuppressed(reportingFailure);
         }
     }
 
@@ -190,6 +247,7 @@ public final class CitizenTransportRoutes implements AutoCloseable {
             }
         }
         routes.clear();
+        arrivals.clear();
         if (failure != null) throw failure;
     }
 

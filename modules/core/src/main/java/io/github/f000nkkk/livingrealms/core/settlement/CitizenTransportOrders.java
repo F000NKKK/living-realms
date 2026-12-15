@@ -375,6 +375,11 @@ public final class CitizenTransportOrders {
         return ticket != null && held(ticket, Phase.TO_SOURCE);
     }
 
+    /** Exact executable transfer phase without an accepted publication in flight. */
+    public synchronized boolean transferReady(Ticket ticket) {
+        return ticket != null && (held(ticket, Phase.TO_SOURCE) || held(ticket, Phase.CARRYING));
+    }
+
     /** A single in-memory capability spanning detached preparation and native publication. */
     public static final class Publication {
         private final CitizenTransportOrders domain;

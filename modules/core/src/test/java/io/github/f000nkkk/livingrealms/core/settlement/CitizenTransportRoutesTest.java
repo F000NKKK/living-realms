@@ -131,6 +131,88 @@ final class CitizenTransportRoutesTest {
     }
 
     @Test
+    void refusedArrivalRetriesFairlyWithoutDroppingResidentOrRepeatingAcceptedHandoff() {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var b = assigned(orders, 2, 10);
+        var shared = new CitizenMotionReservations();
+        var first = new Host(a, shared, at(-1));
+        var second = new Host(b, shared, at(9));
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertTrue(routes.admit(a, at(-1), first));
+            assertTrue(routes.admit(b, at(9), second));
+            routes.tick(0, true);
+            routes.tick(1, true);
+            assertEquals(0, routes.dispatchArrivals(0, ignored -> { throw new AssertionError(); }));
+            assertEquals(0, routes.dispatchArrivals(1, ticket -> {
+                assertSame(a, ticket);
+                return false;
+            }));
+            assertTrue(routes.owns(a.worker()));
+            assertEquals(1, routes.dispatchArrivals(1, ticket -> {
+                assertSame(b, ticket);
+                return true;
+            }));
+            assertFalse(routes.owns(b.worker()));
+            assertEquals(1, routes.dispatchArrivals(1, ticket -> {
+                assertSame(a, ticket);
+                return true;
+            }));
+            assertEquals(0, routes.dispatchArrivals(10, ignored -> { throw new AssertionError(); }));
+            assertEquals(0, first.plans + second.plans);
+        }
+    }
+
+    @Test
+    void failedHandoffWithPublicationHeldDoesNotRepeatAndOtherArrivalsProgress() {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var b = assigned(orders, 2, 10);
+        var shared = new CitizenMotionReservations();
+        var first = new Host(a, shared, at(-1));
+        var second = new Host(b, shared, at(9));
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertTrue(routes.admit(a, at(-1), first));
+            assertTrue(routes.admit(b, at(9), second));
+            routes.tick(0, true);
+            routes.tick(1, true);
+            assertEquals(0, routes.dispatchArrivals(1, ticket -> {
+                assertSame(a, ticket);
+                assertTrue(orders.holdPublication(a, CitizenTransportOrders.Transfer.PICKUP).isPresent());
+                throw new IllegalStateException("publication accepted before failure");
+            }));
+            assertEquals(1, first.failures);
+            assertEquals(1, routes.dispatchArrivals(10, ticket -> {
+                assertSame(b, ticket);
+                return true;
+            }));
+            assertTrue(routes.owns(a.worker()));
+            assertFalse(routes.takeArrival(a));
+        }
+    }
+
+    @Test
+    void arrivalRechecksLiveRestAndStaleTicketBeforeDispatch() {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var shared = new CitizenMotionReservations();
+        var host = new Host(a, shared, at(-1));
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertTrue(routes.admit(a, at(-1), host));
+            routes.tick(0, true);
+            host.available = false;
+            assertEquals(0, routes.dispatchArrivals(1, ignored -> { throw new AssertionError(); }));
+            assertTrue(routes.owns(a.worker()));
+            host.available = true;
+            routes.tick(1, true);
+            assertTrue(orders.interrupt(a));
+            assertEquals(0, routes.dispatchArrivals(1, ignored -> { throw new AssertionError(); }));
+            routes.tick(2, true);
+            assertFalse(routes.owns(a.worker()));
+        }
+    }
+
+    @Test
     void staleTicketAndShutdownReleaseSharedCorridorWithoutChangingCargo() {
         var orders = new CitizenTransportOrders();
         var a = assigned(orders, 1, 0);
