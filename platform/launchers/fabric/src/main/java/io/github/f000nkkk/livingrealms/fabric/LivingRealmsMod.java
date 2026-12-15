@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerWorldLifecycle;
 import net.minecraft.server.MinecraftServer;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
+import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftPrivateTransportAuthority;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
@@ -52,6 +53,7 @@ public final class LivingRealmsMod implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(SurveyPageDeliveryPayload.TYPE, SurveyPageDeliveryPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SurveyPageRequestPayload.TYPE, SurveyPageRequestPayload.CODEC);
         var debug = MinecraftRealmZones.loadDebugConfig(FabricLoader.getInstance().getConfigDir());
+        boolean trustedBaseline = FabricPrivateScaffoldPolicy.allowed(FabricLoader.getInstance().getAllMods());
         var zones = new MinecraftRealmZones((player, frame) -> {
             if (ServerPlayNetworking.canSend(player, RealmOverlayPayload.TYPE)) {
                 ServerPlayNetworking.send(player, new RealmOverlayPayload(frame));
@@ -60,7 +62,7 @@ public final class LivingRealmsMod implements ModInitializer {
             return false;
         }, new UiStateTransport<>(player -> ServerPlayNetworking.canSend(player, WandUiStatePayload.TYPE),
                 (player, snapshot) -> ServerPlayNetworking.send(player, new WandUiStatePayload(snapshot))), debug,
-                FabricPrivateScaffoldPolicy.allowed(FabricLoader.getInstance().getAllMods()));
+                trustedBaseline, MinecraftPrivateTransportAuthority.create(trustedBaseline));
         var requests = new WandUiRequestHandler<ServerGamePacketListenerImpl>(zones,
                 player -> player.connection, ServerGamePacketListenerImpl::isAcceptingMessages);
         PayloadTypeRegistry.serverboundPlay().register(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC);

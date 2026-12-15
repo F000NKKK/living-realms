@@ -921,6 +921,9 @@ public final class MinecraftRealmZones {
             tickBuildWrite();
             tickCitizenMotion(server);
             // Admission gets every fourth tick when enabled; active routes retain the other even ticks.
+            if (transportAuthority instanceof MinecraftPrivateTransportAuthority authority && transportOrders != null) {
+                authority.maintain(transportOrders, 16);
+            }
             tickTransportAdmission(server);
             // Share the existing search slot; leave alternating ticks to legacy work.
             if (transportRoutes != null && transportRoutes.tick(uiTick,
@@ -1179,6 +1182,7 @@ public final class MinecraftRealmZones {
             transportRoutes = null;
             transportTransfers = null;
             transportOrders = null;
+            if (transportAuthority instanceof MinecraftPrivateTransportAuthority authority) authority.clear();
             transportArchive = null;
             foodRations = none();
             mealDebitUncertain = false;
@@ -1528,9 +1532,66 @@ public final class MinecraftRealmZones {
                                 .then(Commands.literal("not_in_custody")
                                         .executes(context -> reconcileMealCargo(context.getSource().getPlayerOrException(),
                                                 StringArgumentType.getString(context, "ticket"), MinecraftFoodRations.Reconciliation.NOT_IN_CUSTODY))))));
+        // Ordinary gameplay order ingress; not a diagnostic or recovery override.
+        root.then(Commands.literal("transport")
+                .then(Commands.literal("order")
+                        .then(Commands.argument("source", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos())
+                        .then(Commands.argument("destination", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos())
+                        .then(Commands.argument("resource", StringArgumentType.word())
+                        .then(Commands.argument("units", IntegerArgumentType.integer(1, 2304))
+                                .executes(context -> submitPrivateTransport(context.getSource().getPlayerOrException(),
+                                        net.minecraft.commands.arguments.coordinates.BlockPosArgument.getBlockPos(context, "source"),
+                                        net.minecraft.commands.arguments.coordinates.BlockPosArgument.getBlockPos(context, "destination"),
+                                        StringArgumentType.getString(context, "resource"),
+                                        IntegerArgumentType.getInteger(context, "units")))))))));
         RealmDiagnosticCommands.attach(root, debug.commands(), MinecraftRealmZones::canUseDiagnostics,
                 this::defineDiagnostics);
         dispatcher.register(RealmZoneCommands.attach(root, this));
+    }
+
+    /**
+     * Explicit initial gameplay order, not a recovery command. Permission is bound
+     * to the exact order and both already-loaded, ordinary stock instances.
+     * Subsequent dispatch and movement do not depend on the player's position.
+     */
+    public int submitPrivateTransport(ServerPlayer player, BlockPos source, BlockPos destination,
+            String resource, int units) {
+        if (!(transportAuthority instanceof MinecraftPrivateTransportAuthority authority)
+                || transportOrders == null || !privateScaffoldOwner(player) || !player.mayBuild()
+                || player.isSpectator() || units < 1 || units > 2304 || source.equals(destination)) {
+            return settlementFeedback(player, "unavailable");
+        }
+        final net.minecraft.resources.Identifier key;
+        try {
+            key = net.minecraft.resources.Identifier.parse(resource);
+        } catch (RuntimeException invalid) {
+            return settlementFeedback(player, "unavailable");
+        }
+        var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(key);
+        if (item.getDefaultInstance().isEmpty()
+                || !key.equals(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item))) {
+            return settlementFeedback(player, "unavailable");
+        }
+        var from = new BlockPoint(source.getX(), source.getY(), source.getZ());
+        var to = new BlockPoint(destination.getX(), destination.getY(), destination.getZ());
+        return withOwnedFoundingMarker(player, (settlement, marker) -> {
+            var kingdom = settlements.polityOf(settlement.id()).toOptional().orElse(null);
+            if (kingdom == null || !settlement.territory().contains(from) || !settlement.territory().contains(to)) {
+                return settlementFeedback(player, "unavailable");
+            }
+            var order = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Order(
+                    UUID.randomUUID(), kingdom, settlement.id(), settlement.dimension(), from, to,
+                    new NamespacedId(key.getNamespace(), key.getPath()), units,
+                    io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Priority.NORMAL);
+            if (!authority.approve(player, settlement, order)) return settlementFeedback(player, "unavailable");
+            if (!transportOrders.submit(order)) {
+                authority.revoke(order.id());
+                return settlementFeedback(player, "busy");
+            }
+            requestSave();
+            player.sendSystemMessage(Component.literal("Transport order queued: " + order.id()));
+            return 1;
+        });
     }
 
     private static String describeMealCargo(MinecraftMealCargo held) {
