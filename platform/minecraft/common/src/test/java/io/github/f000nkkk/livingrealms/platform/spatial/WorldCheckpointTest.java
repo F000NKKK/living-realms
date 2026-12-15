@@ -1021,6 +1021,71 @@ final class WorldCheckpointTest {
     }
 
     @Test
+    void reentrantCheckpointCannotAcknowledgeAnUnfinishedBirthPass() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var folder = Files.createDirectory(directory.resolve("birth-checkpoint-" + backend));
+            var zonePath = folder.resolve("zones.lrzn");
+            var knowledgePath = folder.resolve("knowledge.lrkr");
+            var settlementPath = folder.resolve("settlements.lrzn");
+            var citizenPath = folder.resolve("citizens.lrsp");
+            var memory = new MemoryBudget(1 << 20);
+            var staging = new MemoryBudget(65536);
+            var samples = new MemoryBudget(16);
+            UUID child;
+            try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, samples);
+                 var settlements = settlements(settlementPath, memory);
+                 var citizens = WorldSpatialCitizenSession.open(citizenPath, settlements, memory, backend, spatialConfiguration())) {
+                capture(zones, knowledge, create(zones));
+                assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+                assertTrue(citizens.ensureInitialCrew(ID).isOk());
+                var mother = io.github.f000nkkk.livingrealms.core.settlement.CitizenWorldContracts.initialIdentity(ID, 0);
+                var father = io.github.f000nkkk.livingrealms.core.settlement.CitizenWorldContracts.initialIdentity(ID, 2);
+                var event = citizens.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                child = event.id();
+                var checkpoint = WorldCheckpoint.forSpatial(zones, knowledge, knowledgePath, staging,
+                        settlements, citizens, none());
+                assertEquals(1, citizens.advanceDemography(42, event.dueDay(), 1, id -> {
+                    assertEquals(ID, id);
+                    assertEquals(4, citizens.count());
+                    var failure = assertInstanceOf(WorldCheckpoint.CitizenFailure.class,
+                            checkpoint.request().err().toOptional().orElseThrow());
+                    assertEquals("Demographic pass still in progress", failure.cause().getMessage());
+                    assertEquals(0, staging.reservedBytes());
+                    assertEquals(0, staging.snapshot().activeReservations());
+                    assertTrue(checkpoint.awaitPending().isOk());
+                    assertFalse(Files.exists(zonePath));
+                    assertFalse(Files.exists(knowledgePath));
+                    assertFalse(Files.exists(settlementPath));
+                    assertFalse(Files.exists(citizenPath));
+                    return true;
+                }).completed());
+                assertEquals(5, citizens.count());
+                assertEquals(0, citizens.pendingBirths());
+                assertTrue(citizens.isDirty());
+                assertTrue(settlements.isDirty());
+                assertTrue(zones.isDirty());
+                assertTrue(knowledge.isDirty());
+                checkpoint.finish();
+                assertFalse(citizens.isDirty());
+                assertFalse(settlements.isDirty());
+                assertFalse(zones.isDirty());
+                assertFalse(knowledge.isDirty());
+                assertEquals(0, staging.reservedBytes());
+            }
+            assertEquals(0, samples.reservedBytes());
+            assertEquals(0, memory.reservedBytes());
+            try (var settlements = settlements(settlementPath, memory);
+                 var citizens = WorldSpatialCitizenSession.open(citizenPath, settlements, memory, backend, spatialConfiguration())) {
+                assertEquals(5, citizens.count());
+                assertEquals(0, citizens.pendingBirths());
+                assertTrue(citizens.residentIds(ID).contains(child));
+                assertFalse(citizens.isDirty());
+            }
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
     void exceptionalWorkerCompletionReleasesSpatialTicketAndKeepsRevisionDirty() throws IOException {
         var zonePath = directory.resolve("zones.lrzn");
         var knowledgePath = directory.resolve("knowledge.lrkr");

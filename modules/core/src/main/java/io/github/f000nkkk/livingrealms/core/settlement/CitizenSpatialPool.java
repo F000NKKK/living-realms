@@ -119,6 +119,10 @@ public final class CitizenSpatialPool {
     public record ActiveCheckpoint(CitizenSpatialPool pool, CitizenDemographicState demography) {
         /** Capture both owners at the same confined lifecycle boundary. */
         public CitizenSpatialArchive.Snapshot snapshot() throws java.io.IOException {
+            // The session marks its revision before processing due events.
+            // A reentrant capture must not acknowledge that revision while
+            // the rest of the pass can still commit births or cancellations.
+            demography.detachedCheckpointReady();
             return pool.snapshot(demography.day(), demography.snapshot());
         }
 

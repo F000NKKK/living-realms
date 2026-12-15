@@ -125,6 +125,12 @@ public final class CitizenDemographicState implements AutoCloseable {
         checkMutable();
     }
 
+    /** Detached capture can be retried after the current birth pass commits. */
+    void detachedCheckpointReady() throws java.io.IOException {
+        queue.size();
+        if (processing) throw new java.io.IOException("Demographic pass still in progress");
+    }
+
     void writePending(CitizenSpatialPool pool, CitizenSpatialArchive.Writer writer) throws java.io.IOException {
         checkpointReady();
         queue.visit(event -> {
