@@ -27,6 +27,7 @@ For each development increment, update this file in the same commit, split the a
 - [x] Reject route capture, retirement and shutdown from a non-owner thread before touching the plan or reading terrain. A rejected call leaves active work and memory unchanged; detached workers still solve their own snapshots.
 - [x] Preserve the original detached-worker failure if two route workers report the same exception object during shutdown; drain their snapshots without self-suppression. Core regression; no change to live route selection.
 - [x] Skip worker admission when a complete flat route snapshot shows a blocked origin or goal. Release that reservation, keep the same task available for retry, and leave the live route fallback in place.
+- [x] Sample the origin and destination first inside the existing terrain-capture budget. A blocked endpoint ends the snapshot before scanning other cells; a retry still takes fresh terrain observations.
 - [ ] Verify on all loaders and with the scaffolded native build scenario. Detached flat proofs do not cover vertical scaffold edges; the live planner still handles these and unsuccessful flat proofs.
 
 ## Current increment: four-level simulation limits and resident inventory

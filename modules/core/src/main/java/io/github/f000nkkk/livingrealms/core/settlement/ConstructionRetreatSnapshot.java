@@ -39,6 +39,8 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
     private final long allowance;
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private int captured;
+    private int capturedEndpoints;
+    private boolean blockedEndpoint;
 
     private ConstructionRetreatSnapshot(BlockPoint start, BlockPoint refuge, Cuboid area, int width, int cells,
             int stepLimit, MemoryBudget budget, MemoryReservation lease, long allowance, LongSupplier time) {
@@ -113,15 +115,29 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
 
     public Cuboid area() { return area; }
 
-    /** Called only by the owner before handing the complete snapshot to a worker. */
+    /** Owner only. True means capture completed or an endpoint already ruled out this path. */
     public boolean capture(Predicate<BlockPoint> passable) {
+        if (blockedEndpoint) return true;
         long pulse = time.getAsLong();
+        int origin = index(start), target = index(refuge);
         for (int i = 0; i < CAPTURE_CELLS && captured < open.length && !expired()
-                && time.getAsLong() - pulse < CAPTURE_SLICE_NS; i++, captured++) {
-            int x = area.min().x() + captured % width;
-            int z = area.min().z() + captured / width;
+                && time.getAsLong() - pulse < CAPTURE_SLICE_NS; i++) {
+            if (capturedEndpoints < 2) {
+                boolean first = capturedEndpoints == 0;
+                if (!passable.test(first ? start : refuge)) {
+                    blockedEndpoint = true;
+                    return true;
+                }
+                open[first ? origin : target] = 1;
+                capturedEndpoints = origin == target ? 2 : capturedEndpoints + 1;
+                continue;
+            }
+            int cell = captured++;
+            if (cell == origin || cell == target) continue;
+            int x = area.min().x() + cell % width;
+            int z = area.min().z() + cell / width;
             if (distance(x, z, start) + distance(x, z, refuge) <= stepLimit
-                    && passable.test(new BlockPoint(x, start.y(), z))) open[captured] = 1;
+                    && passable.test(new BlockPoint(x, start.y(), z))) open[cell] = 1;
         }
         return captured == open.length;
     }

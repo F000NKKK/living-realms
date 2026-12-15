@@ -188,9 +188,16 @@ final class CitizenTravelPlanningTest {
             Thread.startVirtualThread(operation);
         }, () -> 0L)) {
             for (var blocked : java.util.List.of(task.expected(), task.goal())) {
-                var unavailable = planning.pulse(FIRST, task, TERRITORY, memory, p -> !p.equals(blocked));
+                var inspected = new java.util.ArrayList<BlockPoint>();
+                var unavailable = planning.pulse(FIRST, task, TERRITORY, memory, p -> {
+                    inspected.add(p);
+                    return !p.equals(blocked);
+                });
                 assertFalse(unavailable.waiting(), "a blocked endpoint needs a live fallback");
                 assertTrue(unavailable.witness().isEmpty());
+                assertEquals(blocked.equals(task.expected()) ? java.util.List.of(task.expected())
+                        : java.util.List.of(task.expected(), task.goal()), inspected,
+                        "do not scan the rest of the terrain once an endpoint rules out this walk");
                 assertEquals(0, launches.get());
                 assertEquals(0, memory.reservedBytes());
             }
