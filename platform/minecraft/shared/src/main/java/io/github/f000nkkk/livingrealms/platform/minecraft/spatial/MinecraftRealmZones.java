@@ -292,6 +292,7 @@ public final class MinecraftRealmZones {
     // Technical byte budget, independent of simulation order quotas.
     private static final long TRANSPORT_SEALING_BYTES = 64L * 1024 * 1024;
     private MinecraftTransportArchive transportArchive;
+    private MinecraftTransportRetirementLane transportRetirement;
     private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing transportSealing;
     private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders transportOrders;
     private Option<MinecraftFoodRations> foodRations = none();
@@ -767,7 +768,8 @@ public final class MinecraftRealmZones {
                 + StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
                 + SETTLEMENT_CHECKPOINT_BYTES + WorldSpatialCitizenSession.RUNTIME_MEMORY_BYTES
                 + WorldSpatialCitizenSession.runtimeCheckpointMemoryBytes() + CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES
-                + VanillaRailRouteSearch.SCRATCH_BYTES + TRANSPORT_SEALING_BYTES);
+                + VanillaRailRouteSearch.SCRATCH_BYTES + TRANSPORT_SEALING_BYTES
+                + MinecraftTransportRetirementLane.RESERVATION_BYTES);
         var worldBudget = budgets.ordinary();
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
@@ -831,6 +833,10 @@ public final class MinecraftRealmZones {
                 transportSealing = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing(
                         transportOrders.limits(), worldBudget.child(TRANSPORT_SEALING_BYTES), host.directorySync(),
                         server.getWorldPath(LevelResource.ROOT));
+                transportRetirement = MinecraftSavedDataLane.open(server)
+                        .map(lane -> new MinecraftTransportRetirementLane(transportOrders,
+                                worldBudget.child(MinecraftTransportRetirementLane.RESERVATION_BYTES),
+                                host.directorySync(), lane)).orElse(null);
             }
             if (debug.messages()) {
                 var capabilities = io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmCapabilities.capture();
@@ -952,6 +958,13 @@ public final class MinecraftRealmZones {
             });
             overlay.tick(server, this);
             if (transportSealing != null) transportSealing.maintain();
+            if (transportRetirement != null) {
+                var outcome = transportRetirement.poll();
+                if (outcome.failure().isPresent() && diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
+                    LOGGER.error("Living Realms transport retirement failed; custody retained",
+                            outcome.failure().orElseThrow());
+                }
+            }
             captureTransport();
             if (autosave.tick(checkpoint) instanceof Err(var failure)) {
                 if (diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
@@ -1015,6 +1028,7 @@ public final class MinecraftRealmZones {
         }
         var budget = activeWorldBudget;
         try {
+            if (transportRetirement != null) transportRetirement.close();
             if (transportSealing != null) transportSealing.close();
             // Unconsumed publication holds snapshot as UNCERTAIN, never as retryable work.
             captureTransport();
@@ -1037,7 +1051,7 @@ public final class MinecraftRealmZones {
         try (var ingress = uiIngress; var world = session; var settlementWorld = settlements; var citizenWorld = citizens;
                 var samples = sampleCapture;
                 var storage = activeStorageSurvey == null ? null : activeStorageSurvey.discovery();
-                var sealing = transportSealing) {
+                var sealing = transportSealing; var retirement = transportRetirement) {
             // Release storage discovery -> sample capture -> citizens -> settlements -> world session -> LRMS ingress.
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
@@ -1045,6 +1059,7 @@ public final class MinecraftRealmZones {
             foundingPreviews.clear();
             supplyRegions = none();
             transportSealing = null;
+            transportRetirement = null;
             transportOrders = null;
             transportArchive = null;
             foodRations = none();

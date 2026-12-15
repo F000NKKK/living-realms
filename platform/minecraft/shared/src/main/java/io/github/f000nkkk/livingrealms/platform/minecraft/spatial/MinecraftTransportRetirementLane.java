@@ -34,9 +34,11 @@ final class MinecraftTransportRetirementLane implements AutoCloseable {
     }
 
     /**
-     * Owner-only lease supplied by the native save lane. It must keep all archive
-     * writers excluded until close, even if authorization is withdrawn. isCurrent
-     * must also revalidate live custody and membership; false prevents retirement.
+     * Owner-only custody lease. With the native SavedData executor, physical
+     * archive writers are excluded for the detached operation by its write-chain
+     * barrier, not by this lease. The lease retains live custody and membership
+     * until observation, even if authorization is withdrawn. Other executors
+     * require the host to provide equivalent physical exclusion.
      */
     interface SaveLease extends AutoCloseable {
         boolean isCurrent();
@@ -58,6 +60,7 @@ final class MinecraftTransportRetirementLane implements AutoCloseable {
     private final MemoryBudget memory;
     private final DirectorySync sync;
     private final SingleFlight<Optional<CitizenTransportJournal.CleanupReceipt>> flight;
+    private final Executor executor;
     private Pending pending;
     private boolean closed;
 
@@ -70,6 +73,7 @@ final class MinecraftTransportRetirementLane implements AutoCloseable {
         this.orders = requireNonNull(orders);
         this.memory = requireNonNull(memory);
         this.sync = requireNonNull(sync);
+        this.executor = requireNonNull(executor);
         flight = new SingleFlight<>(executor);
     }
 
@@ -78,7 +82,8 @@ final class MinecraftTransportRetirementLane implements AutoCloseable {
         checkOwner();
         requireNonNull(retirement);
         requireNonNull(lease);
-        if (closed || pending != null || !retirement.isCurrent(orders) || !lease.isCurrent()) {
+        if (closed || pending != null || !retirement.isCurrent(orders) || !lease.isCurrent()
+                || (executor instanceof MinecraftSavedDataLane nativeLane && !nativeLane.isReady())) {
             return false;
         }
         var reservation = memory.reserve(RESERVATION_BYTES).ok().toOptional().orElse(null);
