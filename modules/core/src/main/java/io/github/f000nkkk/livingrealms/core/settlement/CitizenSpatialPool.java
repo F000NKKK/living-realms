@@ -131,13 +131,18 @@ public final class CitizenSpatialPool {
             pool.saveStreaming(path, demography);
         }
 
+        /** Reject lifecycle transitions while a demographic callback owns the pool. */
+        public void requireIdle() {
+            demography.checkpointReady();
+        }
+
         /**
          * Terminal owner-local teardown without persisting or performing gameplay
          * deaths. The caller still owns the partition registry arena and any
          * externally supplied route arena. All resident stores are retired.
          */
         public void retire() {
-            demography.checkpointReady();
+            requireIdle();
             demography.close();
             pool.rollbackStagedResidents();
             if (pool.managedRoutes != null) pool.closeManagedRoutes();

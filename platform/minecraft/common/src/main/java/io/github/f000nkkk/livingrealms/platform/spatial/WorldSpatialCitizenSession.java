@@ -1545,6 +1545,9 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public void close() {
         if (closed) return;
         checkOpen();
+        // Reject reentrant shutdown before cancelling a detached checkpoint or
+        // releasing any derived reservation. The active birth pass owns the pool.
+        active.requireIdle();
         if (outstanding != null) finishCheckpoint(outstanding);
         releaseProjectionOrder();
         releaseDemographicSnapshot();

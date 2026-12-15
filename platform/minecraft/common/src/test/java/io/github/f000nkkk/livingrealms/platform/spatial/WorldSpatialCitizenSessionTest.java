@@ -1795,6 +1795,80 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void rejectedReentrantShutdownPreservesCheckpointAndDerivedReservations() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("reentrant-shutdown-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var secondMother = CitizenWorldContracts.initialIdentity(HOME, 1);
+                var secondFather = CitizenWorldContracts.initialIdentity(HOME, 3);
+                CitizenBirthEvent first;
+                CitizenBirthEvent second;
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    first = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                    second = session.scheduleBirth(42, secondMother, secondFather, true).ok().toOptional().orElseThrow();
+                    assertTrue(session.prepareTransportOccupancy());
+                    assertEquals(4, session.projectionBatch(0, 4).candidates().size());
+                    var checkpointBudget = budget.child(65536);
+                    var ticket = session.prepareCheckpoint(checkpointBudget).ok().toOptional().orElseThrow()
+                            .toOptional().orElseThrow();
+                    long ticketBytes = checkpointBudget.reservedBytes();
+                    assertTrue(ticketBytes > 0);
+                    assertEquals(1, session.advanceDemography(42, first.dueDay(), 1, id -> {
+                        assertEquals(HOME, id);
+                        long retained = budget.reservedBytes();
+                        long occupancy = session.occupancyReservedBytes();
+                        long order = session.projectionOrderReservedBytes();
+                        assertTrue(occupancy > 0);
+                        assertTrue(order > 0);
+                        assertThrows(IllegalStateException.class, session::close);
+                        assertEquals(retained, budget.reservedBytes());
+                        assertEquals(ticketBytes, checkpointBudget.reservedBytes());
+                        assertEquals(occupancy, session.occupancyReservedBytes());
+                        assertEquals(order, session.projectionOrderReservedBytes());
+                        assertTrue(session.transportCandidate(0, 4).isPresent());
+                        return true;
+                    }).completed());
+                    ticket.write();
+                    assertTrue(session.finishCheckpoint(ticket));
+                    assertEquals(0, checkpointBudget.reservedBytes());
+                    assertTrue(session.isDirty());
+                    assertEquals(2, CitizenSpatialArchive.load(file).births().size());
+
+                    assertEquals(1, session.advanceDemography(42, second.dueDay(), 1, id -> {
+                        assertEquals(HOME, id);
+                        long retained = budget.reservedBytes();
+                        assertThrows(IOException.class, () -> session.prepareCheckpoint(checkpointBudget));
+                        assertEquals(0, checkpointBudget.reservedBytes());
+                        assertEquals(retained, budget.reservedBytes());
+                        assertThrows(IllegalStateException.class, session::checkpoint);
+                        assertTrue(session.isDirty());
+                        return true;
+                    }).completed());
+                    assertEquals(6, session.count());
+                    assertEquals(0, session.pendingBirths());
+                    assertEquals(0, session.projectionOrderReservedBytes());
+                    assertTrue(session.checkpoint());
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(6, session.count());
+                    assertEquals(0, session.pendingBirths());
+                    assertTrue(session.residentIds(HOME).containsAll(List.of(first.id(), second.id())));
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void failedDetachedWriteRetainsDirtyStateAndPermitsRetry() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
