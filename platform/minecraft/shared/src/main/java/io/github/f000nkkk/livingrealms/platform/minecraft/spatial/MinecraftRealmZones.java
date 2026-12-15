@@ -291,6 +291,7 @@ public final class MinecraftRealmZones {
     private Option<MinecraftSupplyRegions> supplyRegions = none();
     // Technical byte budget, independent of simulation order quotas.
     private static final long TRANSPORT_SEALING_BYTES = 64L * 1024 * 1024;
+    private static final int TRANSPORT_RETIREMENT_INTERVAL_TICKS = 20;
     private MinecraftTransportArchive transportArchive;
     private MinecraftTransportRetirementLane transportRetirement;
     private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing transportSealing;
@@ -958,13 +959,7 @@ public final class MinecraftRealmZones {
             });
             overlay.tick(server, this);
             if (transportSealing != null) transportSealing.maintain();
-            if (transportRetirement != null) {
-                var outcome = transportRetirement.poll();
-                if (outcome.failure().isPresent() && diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
-                    LOGGER.error("Living Realms transport retirement failed; custody retained",
-                            outcome.failure().orElseThrow());
-                }
-            }
+            maintainTransportRetirement(server);
             captureTransport();
             if (autosave.tick(checkpoint) instanceof Err(var failure)) {
                 if (diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
@@ -1008,6 +1003,54 @@ public final class MinecraftRealmZones {
                 && settlement.territory().contains(order.destination())
                 && settlements.polityOf(order.settlement()).isSomeAnd(order.kingdom()::equals)
                 && (row.worker() == null || citizens.isResident(order.settlement(), row.worker()));
+    }
+
+    /**
+     * Bounded automatic retirement of persisted RELEASE_CONFIRMED candidates.
+     * No native cargo transfer is dispatched here. The logical assignment holds
+     * the worker and both endpoints while the detached native save lane runs.
+     */
+    private void maintainTransportRetirement(MinecraftServer server) {
+        if (transportRetirement == null || transportOrders == null) return;
+        var outcome = transportRetirement.poll();
+        if (outcome.failure().isPresent() && diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
+            LOGGER.error("Living Realms transport retirement failed; custody retained",
+                    outcome.failure().orElseThrow());
+        }
+        if (outcome.status() == MinecraftTransportRetirementLane.Status.WAITING
+                || uiTick % TRANSPORT_RETIREMENT_INTERVAL_TICKS != 0) return;
+        var ticket = transportOrders.nextReleasedCandidate().orElse(null);
+        if (ticket == null) return;
+        var domain = transportOrders;
+        var retirement = MinecraftTransportRetirement.begin(server.getWorldPath(LevelResource.ROOT),
+                server.getWorldPath(LevelResource.DATA), SharedConstants.getCurrentVersion().dataVersion().version(),
+                domain, ticket, server.registryAccess()).orElse(null);
+        if (retirement == null) return;
+        var row = retirement.cleanup().released();
+        var lease = new MinecraftTransportRetirementLane.SaveLease() {
+            private boolean closed;
+
+            @Override public boolean isCurrent() {
+                return !closed && activeServer == server && transportOrders == domain
+                        && retirement.isCurrent(domain) && transportRowAuthorized(row)
+                        && io.github.f000nkkk.livingrealms.platform.minecraft.entity.MinecraftSavedTransportCargo
+                                .liveUnclaimed(server, row.order().id());
+            }
+
+            @Override public void close() {
+                closed = true;
+            }
+        };
+        boolean accepted = false;
+        try {
+            accepted = transportRetirement.tryStart(retirement, lease);
+        } catch (RuntimeException failure) {
+            if (diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
+                LOGGER.error("Living Realms transport retirement admission failed; custody retained", failure);
+            }
+        } finally {
+            if (!accepted) lease.close();
+        }
     }
 
     private void captureTransport() {

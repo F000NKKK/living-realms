@@ -76,6 +76,7 @@ public final class CitizenTransportOrders {
     private final ScopedWorkQuota quota;
     private final ScopedWorkQuota.Limits limits;
     private final Set<UUID> publishing = new HashSet<>();
+    private final LinkedHashSet<UUID> releasedOrders = new LinkedHashSet<>();
     private final Map<UUID, Transfer> uncertainTransfers = new HashMap<>();
     private long revision;
 
@@ -256,6 +257,16 @@ public final class CitizenTransportOrders {
         return List.copyOf(result);
     }
 
+    /** One fair retirement candidate, without a world scan or snapshot allocation. */
+    public synchronized Optional<Ticket> nextReleasedCandidate() {
+        var cursor = releasedOrders.iterator();
+        if (!cursor.hasNext()) return Optional.empty();
+        var id = cursor.next();
+        cursor.remove();
+        releasedOrders.add(id);
+        return Optional.of(entries.get(id));
+    }
+
     public synchronized Optional<Ticket> current(UUID id) {
         return Optional.ofNullable(entries.get(id));
     }
@@ -277,6 +288,7 @@ public final class CitizenTransportOrders {
     private void retire(Ticket ticket) {
         var order = ticket.order();
         entries.remove(order.id());
+        releasedOrders.remove(order.id());
         var key = scope(order);
         var ids = scopes.get(key);
         ids.remove(order.id());
@@ -309,6 +321,8 @@ public final class CitizenTransportOrders {
     private Ticket replace(Ticket previous, UUID worker, Phase phase) {
         var next = new Ticket(previous.order(), worker, phase);
         entries.put(previous.order().id(), next);
+        if (previous.phase() == Phase.RELEASE_CONFIRMED) releasedOrders.remove(previous.order().id());
+        if (phase == Phase.RELEASE_CONFIRMED) releasedOrders.add(previous.order().id());
         revision++;
         return next;
     }

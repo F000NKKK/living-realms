@@ -143,6 +143,44 @@ public final class MinecraftSavedTransportCargo {
         return Optional.of(new ReleasedEvidence(expected, journal));
     }
 
+    /**
+     * Live custody gate for a persisted RELEASE_CONFIRMED ticket. Open on the
+     * server owner only; an unreadable archive is never treated as empty.
+     * The logical transport domain must keep the original worker reserved.
+     */
+    public static boolean liveUnclaimed(net.minecraft.server.MinecraftServer server, java.util.UUID order) {
+        if (!server.isSameThread()) {
+            throw new IllegalStateException("Resident inventory belongs to the server owner");
+        }
+        var inventory = CitizenPocketInventory.open(server);
+        return inventory != null && !inventory.hasClaim(order);
+    }
+
+    /**
+     * Independent persistence barrier for restart after some or all journal
+     * records have been deleted. A missing, stale or invalid file is not proof
+     * of released custody. Native write exclusion is required throughout.
+     */
+    public static boolean forceUnclaimed(Path dataDirectory, int dataVersion, java.util.UUID order,
+            HolderLookup.Provider registries, DirectorySync host) throws IOException {
+        var file = ID.withSuffix(".dat").resolveAgainst(dataDirectory);
+        if (!unclaimed(file, dataVersion, order, registries)) return false;
+        try (var channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS)) {
+            channel.force(true);
+        }
+        if (host.force(file.getParent()) != DirectorySync.Outcome.FORCED) {
+            throw new IOException("Resident inventory directory durability is unsupported");
+        }
+        return unclaimed(file, dataVersion, order, registries);
+    }
+
+    private static boolean unclaimed(Path file, int version, java.util.UUID order,
+            HolderLookup.Provider registries) throws IOException {
+        var inventory = readInventory(file, version, registries);
+        return inventory != null && !inventory.hasClaim(order);
+    }
+
     private static boolean released(Path file, int version, CitizenTransportJournal.Selection selected,
             ResidentTransferEvidence evidence, HolderLookup.Provider registries) throws IOException {
         var inventory = readInventory(file, version, registries);

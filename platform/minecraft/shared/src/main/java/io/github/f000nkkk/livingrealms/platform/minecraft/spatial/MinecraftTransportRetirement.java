@@ -7,6 +7,8 @@ import java.util.Optional;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.MinecraftSavedTransportCargo;
+import net.minecraft.core.HolderLookup;
 
 /**
  * Owner-bound retirement permit and detached cleanup request. Host authenticates
@@ -28,17 +30,23 @@ final class MinecraftTransportRetirement {
     }
 
     static Optional<MinecraftTransportRetirement> begin(Path worldRoot, Path dataDirectory, int dataVersion,
-            CitizenTransportOrders domain, CitizenTransportOrders.Ticket ticket) {
+            CitizenTransportOrders domain, CitizenTransportOrders.Ticket ticket, HolderLookup.Provider registries) {
         if (ticket == null || ticket.phase() != CitizenTransportOrders.Phase.RELEASE_CONFIRMED
                 || domain.current(ticket.order().id()).orElse(null) != ticket) return Optional.empty();
         var released = new CitizenTransportOrders.SavedOrder(ticket.order(), ticket.worker(), ticket.phase());
         return Optional.of(new MinecraftTransportRetirement(domain, ticket,
                 new Cleanup(worldRoot.toAbsolutePath().normalize(), dataDirectory.toAbsolutePath().normalize(),
-                        dataVersion, released)));
+                        dataVersion, released, java.util.Objects.requireNonNull(registries))));
     }
 
-    record Cleanup(Path worldRoot, Path dataDirectory, int dataVersion, CitizenTransportOrders.SavedOrder released) {
+    record Cleanup(Path worldRoot, Path dataDirectory, int dataVersion, CitizenTransportOrders.SavedOrder released,
+            HolderLookup.Provider registries) {
         Optional<CitizenTransportJournal.CleanupReceipt> run(DirectorySync host) throws IOException {
+            // The exact released checkpoint is independently verified by the archive.
+            // Revalidate the persisted absence of ALL order claims before deleting
+            // any residual journal, including after a partially completed cleanup.
+            if (!MinecraftSavedTransportCargo.forceUnclaimed(dataDirectory, dataVersion,
+                    released.order().id(), registries, host)) return Optional.empty();
             return MinecraftTransportArchive.cleanReleasedDelivery(worldRoot, dataDirectory, dataVersion, released, host);
         }
     }

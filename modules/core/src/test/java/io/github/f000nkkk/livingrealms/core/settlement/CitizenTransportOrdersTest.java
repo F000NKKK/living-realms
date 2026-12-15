@@ -450,6 +450,23 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void releasedCandidateIndexRotatesWithoutVisitingOtherPhases() {
+        var a = order(1, 0, 1, NORMAL);
+        var b = order(2, 2, 3, NORMAL);
+        var c = order(3, 4, 5, NORMAL);
+        var phase = CitizenTransportOrders.Phase.RELEASE_CONFIRMED;
+        var domain = CitizenTransportOrders.restore(CitizenTransportOrders.DEFAULT_LIMITS, List.of(
+                new CitizenTransportOrders.SavedOrder(a, id(90), phase),
+                new CitizenTransportOrders.SavedOrder(b, id(91), phase),
+                new CitizenTransportOrders.SavedOrder(c, null, CitizenTransportOrders.Phase.QUEUED))).orElseThrow();
+        assertEquals(a, domain.nextReleasedCandidate().orElseThrow().order());
+        assertEquals(b, domain.nextReleasedCandidate().orElseThrow().order());
+        assertEquals(a, domain.nextReleasedCandidate().orElseThrow().order());
+        assertEquals(3, domain.snapshot().size());
+        assertTrue(new CitizenTransportOrders().nextReleasedCandidate().isEmpty());
+    }
+
+    @Test
     void unknownOrDepositUncertaintyCannotBecomeRecoveredPickup() {
         var a = order(1, 0, 1, NORMAL);
         var worker = id(90);

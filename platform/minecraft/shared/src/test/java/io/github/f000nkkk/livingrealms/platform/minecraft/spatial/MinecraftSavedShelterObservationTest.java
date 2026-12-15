@@ -1772,9 +1772,9 @@ final class MinecraftSavedShelterObservationTest {
         // Restore the exact publication receipt for the retirement fixture.
         io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.seal(receipt, selected,
                 java.security.MessageDigest.getInstance("SHA-256").digest(bytes), sync);
-        var retirement = MinecraftTransportRetirement.begin(directory, directory, VERSION, domain, releaseTicket)
+        var retirement = MinecraftTransportRetirement.begin(directory, directory, VERSION, domain, releaseTicket, registries)
                 .orElseThrow();
-        assertTrue(MinecraftTransportRetirement.begin(directory, directory, VERSION, domain, confirmed).isEmpty());
+        assertTrue(MinecraftTransportRetirement.begin(directory, directory, VERSION, domain, confirmed, registries).isEmpty());
         var cleaned = retirement.cleanup().run(sync).orElseThrow();
         assertFalse(Files.exists(journal));
         assertTrue(domain.ownsWorker(selected.worker()));
@@ -1788,7 +1788,7 @@ final class MinecraftSavedShelterObservationTest {
         var afterCrash = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.restore(
                 domain.limits(), java.util.List.of(cleaned.released())).orElseThrow();
         var retry = MinecraftTransportRetirement.begin(directory, directory, VERSION, afterCrash,
-                afterCrash.current(order.id()).orElseThrow()).orElseThrow();
+                afterCrash.current(order.id()).orElseThrow(), registries).orElseThrow();
         assertTrue(retry.finish(afterCrash, retry.cleanup().run(sync).orElseThrow()));
         assertFalse(afterCrash.ownsWorker(selected.worker()));
     }

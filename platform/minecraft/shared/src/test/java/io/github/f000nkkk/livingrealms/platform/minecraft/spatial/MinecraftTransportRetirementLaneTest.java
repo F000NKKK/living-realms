@@ -12,11 +12,17 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.Bootstrap;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,6 +33,16 @@ final class MinecraftTransportRetirementLaneTest {
     private static final DirectorySync SYNC = ignored -> DirectorySync.Outcome.FORCED;
 
     @TempDir Path root;
+
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    private static RegistryAccess registries() {
+        return RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+    }
 
     private static final class Lease implements MinecraftTransportRetirementLane.SaveLease {
         boolean authorized = true;
@@ -46,7 +62,7 @@ final class MinecraftTransportRetirementLaneTest {
 
     private MinecraftTransportRetirement retirement(CitizenTransportOrders orders) {
         return MinecraftTransportRetirement.begin(root, root, VERSION, orders,
-                orders.current(new UUID(0, 1)).orElseThrow()).orElseThrow();
+                orders.current(new UUID(0, 1)).orElseThrow(), registries()).orElseThrow();
     }
 
     private void save(CitizenTransportOrders orders) throws IOException {
@@ -59,6 +75,20 @@ final class MinecraftTransportRetirementLaneTest {
         tag.putInt("DataVersion", VERSION);
         tag.put("data", MinecraftTransportArchive.CODEC.encodeStart(NbtOps.INSTANCE, archive).getOrThrow());
         NbtIo.writeCompressed(tag, file);
+        writePockets();
+    }
+
+    private void writePockets() throws IOException {
+        var file = Identifier.fromNamespaceAndPath("livingrealms", "citizen_pockets")
+                .withSuffix(".dat").resolveAgainst(root);
+        Files.createDirectories(file.getParent());
+        var rootTag = new CompoundTag();
+        rootTag.putInt("DataVersion", VERSION);
+        var data = new CompoundTag();
+        var residents = new ListTag();
+        data.put("residents", residents);
+        rootTag.put("data", data);
+        NbtIo.writeCompressed(rootTag, file);
     }
 
     private static void drain(ArrayDeque<Runnable> tasks) {
@@ -123,6 +153,32 @@ final class MinecraftTransportRetirementLaneTest {
                 assertTrue(orders.ownsWorker(new UUID(0, 4)));
                 assertEquals(1, lease.closes);
                 assertEquals(0, budget.reservedBytes());
+                assertTrue(lane.tryStart(retirement(orders), new Lease()));
+                drain(tasks);
+                assertEquals(MinecraftTransportRetirementLane.Status.RETIRED, lane.poll().status());
+            } finally {
+                drain(tasks);
+            }
+        }
+    }
+
+    @Test
+    void missingInventoryArchivePreventsRetirementUntilItIsPersisted() throws IOException {
+        var orders = domain();
+        save(orders);
+        var file = Identifier.fromNamespaceAndPath("livingrealms", "citizen_pockets")
+                .withSuffix(".dat").resolveAgainst(root);
+        Files.delete(file);
+        var tasks = new ArrayDeque<Runnable>();
+        var budget = new MemoryBudget(BYTES);
+        try (var lane = new MinecraftTransportRetirementLane(orders, budget, SYNC, tasks::add)) {
+            try {
+                assertTrue(lane.tryStart(retirement(orders), new Lease()));
+                drain(tasks);
+                assertEquals(MinecraftTransportRetirementLane.Status.RETRY, lane.poll().status());
+                assertTrue(orders.ownsWorker(new UUID(0, 4)));
+                assertEquals(0, budget.reservedBytes());
+                writePockets();
                 assertTrue(lane.tryStart(retirement(orders), new Lease()));
                 drain(tasks);
                 assertEquals(MinecraftTransportRetirementLane.Status.RETIRED, lane.poll().status());

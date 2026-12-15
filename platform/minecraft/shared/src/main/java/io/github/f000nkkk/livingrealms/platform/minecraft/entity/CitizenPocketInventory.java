@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,6 +66,8 @@ final class CitizenPocketInventory extends SavedData {
     }
 
     private final Map<UUID, Inventory> rows = new LinkedHashMap<>();
+    // Derived only from the authoritative cells; no separately persisted counter.
+    private final Map<UUID, Integer> claimCounts = new HashMap<>();
 
     private static boolean indexValid(int index) { return index >= 0 && index < SLOTS; }
     private static boolean selectedValid(int index) { return index >= 0 && index < HOTBAR_SLOTS; }
@@ -111,7 +114,7 @@ final class CitizenPocketInventory extends SavedData {
                         || cell.stack().filter(stack -> !validStack(stack)).isPresent())
                     return DataResult.error(() -> "Invalid or duplicate resident inventory slot");
                 inventory.slots.setItem(cell.index(), cell.stack().map(ItemStack::copy).orElse(ItemStack.EMPTY));
-                inventory.claims[cell.index()] = cell.claim().orElse(null);
+                pockets.setClaim(inventory, cell.index(), cell.claim().orElse(null));
             }
             inventory.workSettlement = row.workSettlement().orElse(null);
             var workClaim = workClaim(row.resident());
@@ -228,7 +231,7 @@ final class CitizenPocketInventory extends SavedData {
         for (int index : indexes) {
             if (inventory.claims[index] != null) return false;
         }
-        for (int index : indexes) inventory.claims[index] = order;
+        for (int index : indexes) setClaim(inventory, index, order);
         setDirty();
         return true;
     }
@@ -384,13 +387,32 @@ final class CitizenPocketInventory extends SavedData {
 
     /** Cold archive validation: no other resident may hold cells of this same order. */
     boolean exclusiveTransportClaim(UUID resident, UUID order) {
-        for (var entry : rows.entrySet()) {
-            if (entry.getKey().equals(resident)) continue;
-            for (var claim : entry.getValue().claims) {
-                if (order.equals(claim)) return false;
+        int global = claimCounts.getOrDefault(requireNonNull(order), 0);
+        var inventory = rows.get(resident);
+        int local = 0;
+        if (inventory != null) {
+            for (var claim : inventory.claims) {
+                if (order.equals(claim)) local++;
             }
         }
-        return true;
+        return local == global;
+    }
+
+    /** Constant-time owner query, including all unloaded residents and legacy work claims. */
+    boolean hasClaim(UUID order) {
+        return claimCounts.containsKey(requireNonNull(order));
+    }
+
+    private void setClaim(Inventory inventory, int index, UUID next) {
+        var previous = inventory.claims[index];
+        if (java.util.Objects.equals(previous, next)) return;
+        if (previous != null) {
+            int remaining = claimCounts.get(previous) - 1;
+            if (remaining == 0) claimCounts.remove(previous);
+            else claimCounts.put(previous, remaining);
+        }
+        if (next != null) claimCounts.merge(next, 1, Math::addExact);
+        inventory.claims[index] = next;
     }
 
     /** Evidence must cover every reserved cell; extra claims are a divergent custody state. */
@@ -418,7 +440,7 @@ final class CitizenPocketInventory extends SavedData {
         int released = 0;
         for (int i = 0; i < SLOTS; i++) {
             if (order.equals(inventory.claims[i])) {
-                inventory.claims[i] = null;
+                setClaim(inventory, i, null);
                 released++;
             }
         }
@@ -466,7 +488,7 @@ final class CitizenPocketInventory extends SavedData {
             if (inventory.workSettlement != null) return false;
             for (int i = 0; i < SLOTS; i++) {
                 if (inventory.claims[i] == null && inventory.slots.getItem(i).isEmpty()) {
-                    inventory.claims[i] = claim;
+                    setClaim(inventory, i, claim);
                     inventory.workSettlement = settlement;
                     setDirty();
                     return true;
@@ -479,7 +501,7 @@ final class CitizenPocketInventory extends SavedData {
             var inventory = rows.get(resident);
             int index = index(inventory);
             if (index < 0 || !inventory.slots.getItem(index).isEmpty()) return;
-            inventory.claims[index] = null;
+            setClaim(inventory, index, null);
             inventory.workSettlement = null;
             setDirty();
         }

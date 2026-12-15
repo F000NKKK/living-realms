@@ -526,6 +526,26 @@ final class CitizenPocketInventoryTest {
     }
 
     @Test
+    void claimIndexTracksForeignResidentsAndRebuildsFromArchive() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 101);
+        assertFalse(pockets.hasClaim(order));
+        assertTrue(pockets.reserve(FIRST, order, List.of(0, 1)));
+        assertTrue(pockets.reserve(SECOND, order, List.of(2)));
+        assertTrue(pockets.hasClaim(order));
+        assertFalse(pockets.exclusiveTransportClaim(FIRST, order));
+        var restored = roundTrip(pockets);
+        assertTrue(restored.hasClaim(order));
+        assertFalse(restored.exclusiveTransportClaim(FIRST, order));
+        assertEquals(1, restored.release(SECOND, order));
+        assertTrue(restored.exclusiveTransportClaim(FIRST, order));
+        assertTrue(restored.hasClaim(order));
+        assertEquals(2, restored.release(FIRST, order));
+        assertFalse(restored.hasClaim(order));
+        assertFalse(roundTrip(restored).hasClaim(order));
+    }
+
+    @Test
     void depositReleaseRequiresExactEmptyClaimSetAndDoesNotTouchForeignCells() {
         var pockets = new CitizenPocketInventory();
         var order = new UUID(0, 100);
