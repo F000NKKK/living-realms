@@ -49,23 +49,18 @@ final class MinecraftConstructionStocks extends SavedData {
             BlockPos.CODEC.fieldOf("max").forGetter(Quarry::max)
     ).apply(instance, Quarry::new));
 
-    record Grove(BlockPos min, BlockPos max, List<BlockPos> clearedRoots) {
+    record Grove(BlockPos min, BlockPos max) {
         Cuboid bounds() { return new Cuboid(point(min), point(max)); }
 
         boolean valid(BlockPoint stock) {
-            if (min.getX() > max.getX() || min.getY() > max.getY() || min.getZ() > max.getZ()
-                    || !validGrove(bounds(), stock) || clearedRoots.size() > StarterWoodSearch.MAX_ROOTS) return false;
-            var roots = StarterWoodSearch.roots(bounds());
-            return clearedRoots.stream().distinct().count() == clearedRoots.size()
-                    && clearedRoots.stream().allMatch(root -> roots.contains(point(root)));
+            return min.getX() <= max.getX() && min.getY() <= max.getY() && min.getZ() <= max.getZ()
+                    && validGrove(bounds(), stock);
         }
     }
 
     private static final Codec<Grove> GROVE = RecordCodecBuilder.create(instance -> instance.group(
             BlockPos.CODEC.fieldOf("min").forGetter(Grove::min),
-            BlockPos.CODEC.fieldOf("max").forGetter(Grove::max),
-            BlockPos.CODEC.listOf(0, StarterWoodSearch.MAX_ROOTS).optionalFieldOf("cleared_roots", List.of())
-                    .forGetter(Grove::clearedRoots)
+            BlockPos.CODEC.fieldOf("max").forGetter(Grove::max)
     ).apply(instance, Grove::new));
 
     record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos position,
@@ -208,43 +203,10 @@ final class MinecraftConstructionStocks extends SavedData {
                 || previous.workshop().filter(bench -> StarterSupplyQuarry.touchesColumn(area, point(bench))).isPresent()) {
             return Change.REFUSED;
         }
-        if (previous.grove().filter(grove -> grove.bounds().equals(area)).isPresent()) return Change.SAME;
-        var selected = new Grove(block(area.min()), block(area.max()), List.of());
+        var selected = new Grove(block(area.min()), block(area.max()));
+        if (previous.grove().filter(selected::equals).isPresent()) return Change.SAME;
         entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(),
                 previous.dimension(), previous.position(), previous.quarry(), previous.workshop(), Optional.of(selected)));
-        return Change.ASSIGNED;
-    }
-
-    /** Exact confirmed felling positions, never inferred from ordinary empty terrain. */
-    List<BlockPoint> clearedRoots(Settlement settlement) {
-        if (grove(settlement).isNone()) return List.of();
-        return entries.get(settlement.id()).grove().orElseThrow().clearedRoots().stream()
-                .map(MinecraftConstructionStocks::point).toList();
-    }
-
-    /** Caller supplies the exact current depot and grove and a confirmed native outcome. */
-    Change recordClearedRoot(Settlement settlement, BlockPoint stock, Cuboid area, BlockPoint root) {
-        return updateClearedRoot(settlement, stock, area, root, true);
-    }
-
-    Change recordPlantedRoot(Settlement settlement, BlockPoint stock, Cuboid area, BlockPoint root) {
-        return updateClearedRoot(settlement, stock, area, root, false);
-    }
-
-    private Change updateClearedRoot(Settlement settlement, BlockPoint stock, Cuboid area, BlockPoint root,
-            boolean cleared) {
-        if (!source(settlement).isSomeAnd(stock::equals) || !grove(settlement).isSomeAnd(area::equals)
-                || !StarterWoodSearch.roots(area).contains(root)) return Change.REFUSED;
-        var previous = entries.get(settlement.id());
-        var grove = previous.grove().orElseThrow();
-        var position = block(root);
-        if (grove.clearedRoots().contains(position) == cleared) return Change.SAME;
-        var roots = new ArrayList<>(grove.clearedRoots());
-        if (cleared) roots.add(position);
-        else roots.remove(position);
-        var updated = new Grove(grove.min(), grove.max(), List.copyOf(roots));
-        entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(),
-                previous.dimension(), previous.position(), previous.quarry(), previous.workshop(), Optional.of(updated)));
         return Change.ASSIGNED;
     }
 

@@ -20,20 +20,33 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
-/** Bounded exact-root replanting; vanilla owns growth and consumes the carried item. */
+/** Live planting admission; vanilla owns growth and consumes the carried item. */
 final class MinecraftStarterReplant {
     record Seed(int index, ItemStack expected) {}
+    record Site(BlockPoint root, BlockPoint stance) {}
 
     private MinecraftStarterReplant() {}
 
-    static boolean site(StarterWoodSearch.Work work, Cuboid grove, StarterWoodSearch.Terrain terrain) {
-        var root = work.root();
-        var stance = work.stance();
-        return StarterWoodSearch.roots(grove).contains(root)
-                && stance.y() == root.y()
+    static boolean site(Site site, Cuboid grove, StarterWoodSearch.Terrain terrain) {
+        var root = site.root();
+        var stance = site.stance();
+        return stance.y() == root.y()
                 && Math.abs((long) stance.x() - root.x()) + Math.abs((long) stance.z() - root.z()) == 1
-                && terrain.read(root) == Cell.AIR
-                && terrain.read(new BlockPoint(root.x(), root.y() - 1, root.z())) == Cell.ROOT_SOIL;
+                && rootAvailable(root, grove, terrain);
+    }
+
+    /** Reject existing trees, saplings (non-air), adjacent obstructions and unknown terrain.
+     * The bounded starter grove currently has one candidate soil layer. */
+    static boolean rootAvailable(BlockPoint root, Cuboid grove, StarterWoodSearch.Terrain terrain) {
+        if (!StarterWoodSearch.roots(grove).contains(root)
+                || terrain.read(new BlockPoint(root.x(), root.y() - 1, root.z())) != Cell.ROOT_SOIL) return false;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (terrain.read(new BlockPoint(root.x() + dx, root.y(), root.z() + dz)) != Cell.AIR) return false;
+            }
+        }
+        return terrain.read(new BlockPoint(root.x(), root.y() + 1, root.z())) == Cell.AIR
+                && terrain.read(new BlockPoint(root.x(), root.y() + 2, root.z())) == Cell.AIR;
     }
 
     static Optional<Seed> reserve(Container barrel) {
@@ -57,10 +70,10 @@ final class MinecraftStarterReplant {
     }
 
     /** Caller verifies exact live grove authorization, terrain, and resident arrival. */
-    static boolean plant(ServerPlayer owner, StarterWoodSearch.Work work, Container cargo) {
+    static boolean plant(ServerPlayer owner, Site site, Container cargo) {
         var world = owner.level();
         if (!world.getServer().isSameThread() || owner.isSpectator() || !owner.mayBuild() || !carried(cargo)) return false;
-        var root = work.root();
+        var root = site.root();
         var target = new BlockPos(root.x(), root.y(), root.z());
         var chunk = world.getChunkSource().getChunkNow(Math.floorDiv(root.x(), 16), Math.floorDiv(root.z(), 16));
         if (chunk == null || !world.getWorldBorder().isWithinBounds(target) || !world.mayInteract(owner, target)
