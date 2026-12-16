@@ -54,13 +54,17 @@ public final class CitizenTransportTransfers implements AutoCloseable {
             if (!host.prepare()) return false;
             if (orders.current(ticket.order().id()).orElse(null) != ticket || orders.transferReady(ticket)) {
                 abandon(entry);
+                save(entry);
                 return false;
             }
             active.put(ticket.worker(), entry);
             save(entry);
             return true;
         } catch (RuntimeException failure) {
+            // Preparation can accept a publication before throwing. Its abandonment
+            // may change persistent custody even though no lane entry was admitted.
             abandon(entry);
+            save(entry);
             report(entry, failure);
             return false;
         }

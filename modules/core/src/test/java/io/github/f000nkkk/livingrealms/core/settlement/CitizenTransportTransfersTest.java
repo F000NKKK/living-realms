@@ -18,7 +18,7 @@ final class CitizenTransportTransfersTest {
         return orders.assign(order.id(), id(n + 50), 1, 1, 1).orElseThrow();
     }
 
-    private static final class Host implements CitizenTransportTransfers.Host {
+    private static class Host implements CitizenTransportTransfers.Host {
         final CitizenTransportOrders orders;
         final CitizenTransportOrders.Ticket ticket;
         CitizenTransportOrders.Publication publication;
@@ -115,6 +115,137 @@ final class CitizenTransportTransfersTest {
             assertEquals(CitizenTransportOrders.Phase.DELIVERY_CONFIRMED,
                     orders.current(carrying.order().id()).orElseThrow().phase());
             assertTrue(orders.ownsWorker(carrying.worker()));
+        }
+    }
+
+    @Test void preparationFailureAfterAdmissionRequestsCheckpointAndPreservesCustody() {
+        var orders = new CitizenTransportOrders();
+        var ticket = assigned(orders, 1);
+        var failure = new IllegalStateException("preparation interrupted");
+        var failures = new java.util.ArrayList<RuntimeException>();
+        var host = new Host(orders, ticket) {
+            @Override public boolean prepare() {
+                super.prepare();
+                throw failure;
+            }
+            @Override public void failed(RuntimeException error) { failures.add(error); }
+        };
+        var independent = new Host(orders, assigned(orders, 2));
+        independent.ready = true;
+        independent.resume = true;
+        try (var lane = new CitizenTransportTransfers(orders)) {
+            assertFalse(lane.begin(ticket, host));
+            assertFalse(lane.owns(ticket.worker()));
+            assertEquals(1, host.saves);
+            assertEquals(java.util.List.of(failure), failures);
+            assertEquals(CitizenTransportOrders.Phase.UNCERTAIN,
+                    orders.current(ticket.order().id()).orElseThrow().phase());
+            assertTrue(orders.ownsWorker(ticket.worker()));
+            assertTrue(lane.begin(independent.ticket, independent));
+            lane.tick(1);
+            lane.tick(1);
+            assertFalse(lane.owns(independent.ticket.worker()));
+            assertEquals(CitizenTransportOrders.Phase.CARRYING,
+                    orders.current(independent.ticket.order().id()).orElseThrow().phase());
+        }
+    }
+
+    @Test void invalidPreparationAndVanishedPublicationNeverReplay() {
+        var orders = new CitizenTransportOrders();
+        var first = assigned(orders, 1);
+        var invalid = new Host(orders, first) {
+            @Override public boolean prepare() { return true; }
+        };
+        var second = new Host(orders, assigned(orders, 2));
+        try (var lane = new CitizenTransportTransfers(orders)) {
+            assertFalse(lane.begin(first, invalid));
+            assertEquals(1, invalid.saves);
+            assertTrue(orders.transferReady(first));
+            assertTrue(lane.begin(second.ticket, second));
+            assertTrue(orders.refuseUnstarted(second.publication));
+            lane.tick(1);
+            assertFalse(lane.owns(second.ticket.worker()));
+            assertEquals(0, second.finishes);
+            assertEquals(2, second.saves);
+            assertEquals(CitizenTransportOrders.Phase.UNCERTAIN,
+                    orders.current(second.ticket.order().id()).orElseThrow().phase());
+            assertTrue(orders.ownsWorker(second.ticket.worker()));
+        }
+    }
+
+    @Test void failedFinishQuarantinesWithoutBlockingIndependentWork() {
+        var orders = new CitizenTransportOrders();
+        var first = assigned(orders, 1);
+        var failures = new java.util.ArrayList<RuntimeException>();
+        var failure = new IllegalStateException("finish interrupted");
+        var host = new Host(orders, first) {
+            @Override public Optional<CitizenTransportOrders.NativeOutcome> finish() { throw failure; }
+            @Override public void failed(RuntimeException error) { failures.add(error); }
+        };
+        var independent = new Host(orders, assigned(orders, 2));
+        independent.ready = true;
+        independent.resume = true;
+        try (var lane = new CitizenTransportTransfers(orders)) {
+            assertTrue(lane.begin(first, host));
+            assertTrue(lane.begin(independent.ticket, independent));
+            lane.tick(2);
+            assertEquals(java.util.List.of(failure), failures);
+            assertEquals(2, host.saves);
+            assertFalse(lane.owns(first.worker()));
+            assertEquals(CitizenTransportOrders.Phase.UNCERTAIN,
+                    orders.current(first.order().id()).orElseThrow().phase());
+            assertTrue(orders.ownsWorker(first.worker()));
+            lane.tick(1);
+            assertEquals(1, independent.resumes);
+            assertFalse(lane.owns(independent.ticket.worker()));
+        }
+    }
+
+    @Test void continuationRetriesAfterExceptionWithoutAnotherPickup() {
+        var orders = new CitizenTransportOrders();
+        var ticket = assigned(orders, 1);
+        var failures = new java.util.ArrayList<RuntimeException>();
+        var failure = new IllegalStateException("route unavailable");
+        var host = new Host(orders, ticket) {
+            @Override public boolean resume(CitizenTransportOrders.Ticket carrying) {
+                if (resumes++ == 0) throw failure;
+                assertSame(carrying, orders.current(ticket.order().id()).orElseThrow());
+                return true;
+            }
+            @Override public void failed(RuntimeException error) { failures.add(error); }
+        };
+        host.ready = true;
+        try (var lane = new CitizenTransportTransfers(orders)) {
+            assertTrue(lane.begin(ticket, host));
+            lane.tick(1);
+            lane.tick(1);
+            assertTrue(lane.owns(ticket.worker()));
+            assertEquals(java.util.List.of(failure), failures);
+            lane.tick(1);
+            assertFalse(lane.owns(ticket.worker()));
+            assertEquals(1, host.prepares);
+            assertEquals(1, host.finishes);
+            assertEquals(2, host.resumes);
+            assertTrue(orders.ownsWorker(ticket.worker()));
+        }
+    }
+
+    @Test void replacedTicketAndClosedLaneRejectStaleWork() {
+        var orders = new CitizenTransportOrders();
+        var host = new Host(orders, assigned(orders, 1));
+        try (var lane = new CitizenTransportTransfers(orders)) {
+            assertThrows(IllegalArgumentException.class, () -> lane.tick(-1));
+            assertTrue(lane.begin(host.ticket, host));
+            assertTrue(orders.abandonPublication(host.publication));
+            lane.tick(1);
+            assertFalse(lane.owns(host.ticket.worker()));
+            assertEquals(0, host.finishes);
+            var fresh = new Host(orders, assigned(orders, 2));
+            lane.close();
+            assertFalse(lane.begin(fresh.ticket, fresh));
+            assertEquals(0, fresh.prepares);
+            lane.tick(1);
+            assertTrue(orders.transferReady(fresh.ticket));
         }
     }
 }
