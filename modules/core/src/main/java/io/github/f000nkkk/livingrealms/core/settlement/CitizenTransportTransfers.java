@@ -51,8 +51,11 @@ public final class CitizenTransportTransfers implements AutoCloseable {
                 || active.containsKey(ticket.worker())) return false;
         var entry = new Active(ticket, host);
         try {
-            if (!host.prepare()) return false;
-            if (orders.current(ticket.order().id()).orElse(null) != ticket || orders.transferReady(ticket)) {
+            boolean accepted = host.prepare();
+            boolean current = orders.current(ticket.order().id()).orElse(null) == ticket;
+            boolean ready = orders.transferReady(ticket);
+            if (!accepted && current && ready) return false;
+            if (!accepted || !current || ready) {
                 abandon(entry);
                 save(entry);
                 return false;
@@ -102,6 +105,7 @@ public final class CitizenTransportTransfers implements AutoCloseable {
         }
         if (current != original) {
             abandon(entry);
+            save(entry);
             return false;
         }
         if (orders.transferReady(original)) {
@@ -113,8 +117,15 @@ public final class CitizenTransportTransfers implements AutoCloseable {
         }
         try {
             var outcome = entry.host.finish();
-            if (outcome.isEmpty()) return true;
             current = orders.current(original.order().id()).orElse(null);
+            if (outcome.isEmpty()) {
+                // WAITING is meaningful only while the original publication is held.
+                if (current == original && !orders.transferReady(original)) return true;
+                abandon(entry);
+                if (current == original) orders.uncertain(original);
+                save(entry);
+                return false;
+            }
             if (outcome.orElseThrow() == CitizenTransportOrders.NativeOutcome.APPLIED
                     && original.phase() == CitizenTransportOrders.Phase.TO_SOURCE
                     && current != null && current.phase() == CitizenTransportOrders.Phase.CARRYING

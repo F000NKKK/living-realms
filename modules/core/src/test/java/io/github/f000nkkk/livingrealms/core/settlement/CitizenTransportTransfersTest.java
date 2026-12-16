@@ -240,12 +240,95 @@ final class CitizenTransportTransfersTest {
             lane.tick(1);
             assertFalse(lane.owns(host.ticket.worker()));
             assertEquals(0, host.finishes);
+            assertEquals(2, host.saves);
             var fresh = new Host(orders, assigned(orders, 2));
             lane.close();
             assertFalse(lane.begin(fresh.ticket, fresh));
             assertEquals(0, fresh.prepares);
             lane.tick(1);
             assertTrue(orders.transferReady(fresh.ticket));
+        }
+    }
+
+    @Test void falsePreparationWithHeldPublicationIsAbandonedAndRecoverableAfterRestore() {
+        var orders = new CitizenTransportOrders();
+        var ticket = assigned(orders, 1);
+        var host = new Host(orders, ticket) {
+            @Override public boolean prepare() {
+                super.prepare();
+                return false;
+            }
+        };
+        try (var lane = new CitizenTransportTransfers(orders)) {
+            assertFalse(lane.begin(ticket, host));
+            assertFalse(lane.owns(ticket.worker()));
+            assertEquals(1, host.saves);
+            assertEquals(0, host.finishes);
+            assertFalse(orders.isPublicationCurrent(host.publication,
+                    new CitizenTransportJournal.Selection(ticket.order(), ticket.worker(),
+                            CitizenTransportOrders.Transfer.PICKUP)));
+            var restored = CitizenTransportOrders.restore(orders.limits(), orders.snapshot()).orElseThrow();
+            var recovered = restored.current(ticket.order().id()).orElseThrow();
+            assertEquals(CitizenTransportOrders.Phase.UNCERTAIN, recovered.phase());
+            assertEquals(CitizenTransportOrders.Transfer.PICKUP,
+                    restored.recoverySelection(recovered).orElseThrow().transfer());
+            assertTrue(restored.ownsWorker(ticket.worker()));
+            assertTrue(restored.holdPublication(recovered, CitizenTransportOrders.Transfer.PICKUP).isEmpty());
+        }
+    }
+
+    @Test void falsePreparationAfterTicketReplacementRequestsCheckpoint() {
+        var orders = new CitizenTransportOrders();
+        var ticket = assigned(orders, 1);
+        var host = new Host(orders, ticket) {
+            @Override public boolean prepare() {
+                super.prepare();
+                assertTrue(orders.abandonPublication(publication));
+                return false;
+            }
+        };
+        try (var lane = new CitizenTransportTransfers(orders)) {
+            assertFalse(lane.begin(ticket, host));
+            assertFalse(lane.owns(ticket.worker()));
+            assertEquals(1, host.saves);
+            assertEquals(CitizenTransportOrders.Phase.UNCERTAIN,
+                    orders.current(ticket.order().id()).orElseThrow().phase());
+            assertTrue(orders.ownsWorker(ticket.worker()));
+        }
+    }
+
+    @Test void waitingWithLostPublicationIsDrainedOnTheSameTick() {
+        for (boolean replaced : new boolean[]{true, false}) {
+            var orders = new CitizenTransportOrders();
+            var ticket = assigned(orders, 1);
+            var host = new Host(orders, ticket) {
+                @Override public Optional<CitizenTransportOrders.NativeOutcome> finish() {
+                    finishes++;
+                    if (replaced) {
+                        assertTrue(orders.abandonPublication(publication));
+                    } else {
+                        assertTrue(orders.refuseUnstarted(publication));
+                    }
+                    return Optional.empty();
+                }
+            };
+            var independent = new Host(orders, assigned(orders, 2));
+            independent.ready = true;
+            independent.resume = true;
+            try (var lane = new CitizenTransportTransfers(orders)) {
+                assertTrue(lane.begin(ticket, host));
+                assertTrue(lane.begin(independent.ticket, independent));
+                lane.tick(2);
+                assertFalse(lane.owns(ticket.worker()));
+                assertEquals(2, host.saves);
+                assertEquals(CitizenTransportOrders.Phase.UNCERTAIN,
+                        orders.current(ticket.order().id()).orElseThrow().phase());
+                assertTrue(orders.ownsWorker(ticket.worker()));
+                lane.tick(2);
+                assertEquals(1, host.finishes);
+                assertEquals(1, independent.resumes);
+                assertFalse(lane.owns(independent.ticket.worker()));
+            }
         }
     }
 }
