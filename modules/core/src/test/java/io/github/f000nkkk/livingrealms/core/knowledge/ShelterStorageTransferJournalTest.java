@@ -62,4 +62,62 @@ final class ShelterStorageTransferJournalTest {
         assertThrows(IOException.class, () -> ShelterStorageTransferJournal.publish(file, selected, new byte[]{1}, FORCED));
         assertThrows(IOException.class, () -> ShelterStorageTransferJournal.load(file, selected, "0".repeat(64)));
     }
+
+    @Test
+    void refusesInvalidSelectionAndOversizedIdentifiersBeforeOpeningTheFile(@TempDir Path temp) throws IOException {
+        int limit = 2 * StorageStockSnapshot.MAX_SLOTS;
+        assertThrows(IllegalArgumentException.class, () -> selection(-1, 3));
+        assertThrows(IllegalArgumentException.class, () -> selection(limit, 3));
+        var selected = selection(limit - 1, 3);
+        var file = temp.resolve("bounded.lrsm");
+        assertThrows(IOException.class, () -> ShelterStorageTransferJournal.publish(
+                file, selected, new byte[0], path -> fail("empty stack must not reach directory sync")));
+        assertFalse(Files.exists(file));
+
+        // Both components are individually valid metadata, but their joined ID exceeds the journal limit.
+        var tooLongId = new NamespacedId("a".repeat(256), "b".repeat(256));
+        var oversized = new ShelterStorageTransferJournal.Selection(selected.order(), selected.approval(),
+                tooLongId, selected.ordinal(), selected.move());
+        assertThrows(IOException.class, () -> ShelterStorageTransferJournal.publish(
+                file, oversized, new byte[]{1}, path -> fail("invalid header must not reach directory sync")));
+        assertFalse(Files.exists(file));
+
+        var maximum = new byte[ShelterStorageTransferJournal.MAX_STACK_BYTES];
+        maximum[0] = 9;
+        maximum[maximum.length - 1] = 7;
+        var identity = ShelterStorageTransferJournal.publish(file, selected, maximum, FORCED);
+        assertArrayEquals(maximum, ShelterStorageTransferJournal.load(file, selected, identity));
+    }
+
+    @Test
+    void rejectsMalformedLengthsEvenWithMatchingDigestAndLeavesEvidenceIntact(@TempDir Path temp)
+            throws IOException, java.security.NoSuchAlgorithmException {
+        var file = temp.resolve("malformed.lrsm");
+        var selected = selection(0, 3);
+        assertThrows(IOException.class, () -> ShelterStorageTransferJournal.load(file, selected, "0".repeat(64)));
+        assertThrows(IOException.class, () -> ShelterStorageTransferJournal.load(temp, selected, "0".repeat(64)));
+        byte[] stack = {4, 8, 15, 16};
+        var originalIdentity = ShelterStorageTransferJournal.publish(file, selected, stack, FORCED);
+        byte[] intact = Files.readAllBytes(file);
+        int lengthOffset = intact.length - stack.length - Integer.BYTES;
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        for (int size : new int[]{-1, 0, ShelterStorageTransferJournal.MAX_STACK_BYTES + 1,
+                stack.length - 1, stack.length + 1}) {
+            var malformed = intact.clone();
+            java.nio.ByteBuffer.wrap(malformed).putInt(lengthOffset, size);
+            Files.write(file, malformed);
+            var identity = java.util.HexFormat.of().formatHex(digest.digest(malformed));
+            assertThrows(IOException.class, () -> ShelterStorageTransferJournal.load(file, selected, identity));
+            assertArrayEquals(malformed, Files.readAllBytes(file));
+        }
+        var oversized = new byte[2 * ShelterStorageTransferJournal.MAX_STACK_BYTES];
+        Files.write(file, oversized);
+        var identity = java.util.HexFormat.of().formatHex(digest.digest(oversized));
+        assertThrows(IOException.class, () -> ShelterStorageTransferJournal.load(file, selected, identity));
+        assertArrayEquals(oversized, Files.readAllBytes(file));
+
+        Files.write(file, intact);
+        assertArrayEquals(stack, ShelterStorageTransferJournal.load(file, selected, originalIdentity));
+    }
+
 }

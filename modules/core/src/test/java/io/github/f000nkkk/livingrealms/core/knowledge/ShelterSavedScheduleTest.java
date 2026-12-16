@@ -234,6 +234,10 @@ final class ShelterSavedScheduleTest {
         assertEquals(1, seen.size());
         var wrong = new ShelterPlacementJournal.SelectedCheckpoint(current.sequenceIdentity(), ordinal - 1, current.intent());
         assertFalse(selected.verifySavedPredecessors(wrong, (world, cell) -> fail("foreign checkpoint must not access the world")));
+        var staleApproval = new ShelterPlacementJournal.SelectedCheckpoint(current.sequenceIdentity(), ordinal,
+                placementIntent(approval(8, 1), current.intent().cellIndex()));
+        assertFalse(selected.verifySavedPredecessors(staleApproval,
+                (world, cell) -> fail("stale approval must not access the world")));
     }
 
     @Test

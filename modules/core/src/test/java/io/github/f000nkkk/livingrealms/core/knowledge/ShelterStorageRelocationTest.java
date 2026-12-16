@@ -299,4 +299,22 @@ final class ShelterStorageRelocationTest {
         assertTrue(plan.nextToRestored(0, emptyTarget, fullBuffer).isSome());
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void buffersCannotOverlapThePartOfTheOriginalChestOutsideTheWorkFootprint() {
+        var source = doubleChest(4);
+        var original = new ShelterStorageRelocation.Observation(source, slots(54, 1));
+        var target = doubleChest(7);
+        var budget = new MemoryBudget(5000);
+        // Only x=4 intersects WORK; the second half at x=5 must remain protected too.
+        assertFalse(WORK.intersects(barrel(5).footprint()));
+        assertTrue(source.footprint().intersects(barrel(5).footprint()));
+        assertEquals(ShelterStorageRelocation.Failure.INVALID_DESTINATION,
+                ShelterStorageRelocation.plan(original, WORK, TERRITORY, target, List.of(barrel(5)), budget)
+                        .err().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+        assertTrue(ShelterStorageRelocation.plan(original, WORK, TERRITORY, target, List.of(barrel(6)), budget).isOk());
+        assertEquals(0, budget.reservedBytes());
+    }
+
 }

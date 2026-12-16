@@ -966,4 +966,30 @@ final class ShelterScaffoldOrderTest {
         assertEquals(0, budget.reservedBytes());
     }
 
+
+    @Test
+    void siteMustContainEveryAuthoredStanceEvenWhenTheScheduleIsOtherwiseValid() throws IOException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var altered = new ArrayList<>(schedule.permanent());
+        var plan = approved.requirements().plan();
+        for (int i = 0; i < altered.size(); i++) {
+            var cell = plan.cellAt(altered.get(i).cellIndex()).point();
+            if (cell.x() != PLOT.min().x()) continue;
+            altered.set(i, new ShelterBuildPlan.Placement(altered.get(i).cellIndex(),
+                    new BlockPoint(SITE.min().x(), cell.y(), cell.z())));
+            break;
+        }
+        ShelterPlacementJournal.validateSchedule(approved,
+                new ShelterPlacementJournal.SavedSchedule(REFUGE, altered));
+        var smaller = new Cuboid(new BlockPoint(7, SITE.min().y(), SITE.min().z()), SITE.max());
+        var claims = new ShelterSiteClaims();
+        var plain = new ShelterBuildSite.Schedule(List.of(), altered, List.of());
+        assertEquals(ShelterSiteClaims.Failure.INVALID_SITE,
+                claims.reserve(approved, smaller, REFUGE, plain).err().toOptional().orElseThrow());
+        var lease = claims.reserve(approved, SITE, REFUGE, plain).ok().toOptional().orElseThrow();
+        assertTrue(claims.owns(lease, WORLD, SITE.min()));
+        assertTrue(claims.release(lease, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF).isOk());
+    }
+
 }

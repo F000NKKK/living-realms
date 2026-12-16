@@ -124,4 +124,26 @@ final class ShelterSequencePreflightTest {
         assertEquals(ShelterSequencePreflight.Cause.NO_STAND, failure.cause());
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void retreatCannotLeaveTerritoryOrUseAnUnadmittedStance() {
+        var plan = plan();
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        var clipped = new Cuboid(new BlockPoint(-1, 63, 0), TERRITORY.max());
+        var inspected = new java.util.HashSet<BlockPoint>();
+        var model = terrain(p -> true, p -> {
+            assertTrue(clipped.contains(p));
+            assertTrue(p.y() > clipped.min().y() && p.y() < clipped.max().y());
+            assertFalse(plan.bounds().contains(p));
+            assertFalse(plan.bounds().contains(new BlockPoint(p.x(), p.y() + 1, p.z())));
+            inspected.add(p);
+            return p.equals(START);
+        }, (from, to) -> fail("no other stance was admitted"));
+        assertEquals(new ShelterSequencePreflight.Failure(0, ShelterSequencePreflight.Cause.NO_RETREAT),
+                ShelterSequencePreflight.verify(plan, clipped, START, budget, model)
+                        .err().toOptional().orElseThrow());
+        assertTrue(inspected.contains(new BlockPoint(-1, 64, 1)));
+        assertEquals(0, budget.reservedBytes());
+    }
+
 }
