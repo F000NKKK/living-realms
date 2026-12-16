@@ -188,7 +188,7 @@ public final class CitizenTransportSealing implements AutoCloseable {
             var bytes = evidence.clone();
             var target = path.toAbsolutePath();
             var host = sync;
-            pending.flight.submit(() -> {
+            pending.flight.submitRequired(() -> {
                 try {
                     CitizenTransportJournal.sealForPublication(target, selection, bytes, host);
                     return Status.SEALED;
@@ -248,24 +248,31 @@ public final class CitizenTransportSealing implements AutoCloseable {
             var entry = watches.pollFirstEntry();
             var id = entry.getKey();
             var watch = entry.getValue();
-            if (!watch.abandoned) {
-                boolean current = false;
-                try {
-                    current = watch.orders.isPublicationCurrent(watch.publication, watch.pending.attempt.selection)
-                            && watch.projectionCurrent.getAsBoolean();
-                } catch (RuntimeException failure) {
-                    // A broken projection cannot grant permission to move inventory.
-                }
-                if (!current) {
-                    watch.abandoned = true;
-                    watch.orders.abandonPublication(watch.publication);
-                }
-            }
+            refreshWriteWatch(watch);
             if (watch.abandoned && observe(watch.pending) != Status.WAITING) {
                 active.remove(id).release();
             } else {
                 watches.put(id, watch);
             }
+        }
+    }
+
+    /** Revalidate at the actual owner consumption boundary, not just at a preceding maintenance tick. */
+    private static void refreshWriteWatch(Watch watch) {
+        if (watch.abandoned) {
+            return;
+        }
+        boolean current = false;
+        try {
+            current = watch.orders.isPublicationCurrent(watch.publication, watch.pending.attempt.selection)
+                    && watch.projectionCurrent.getAsBoolean()
+                    && watch.orders.isPublicationCurrent(watch.publication, watch.pending.attempt.selection);
+        } catch (RuntimeException failure) {
+            // A broken projection cannot grant permission to move inventory.
+        }
+        if (!current) {
+            watch.abandoned = true;
+            watch.orders.abandonPublication(watch.publication);
         }
     }
 
@@ -321,7 +328,19 @@ public final class CitizenTransportSealing implements AutoCloseable {
     public Status take(Attempt attempt, CitizenTransportJournal.Selection expected) {
         checkOwner();
         if (!requireNonNull(attempt).selection.equals(expected)) return Status.STALE;
-        var status = poll(attempt);
+        var pending = find(attempt);
+        if (pending == null) {
+            return Status.STALE;
+        }
+        var watch = watches.get(expected.order().id());
+        if (watch != null) {
+            refreshWriteWatch(watch);
+            if (watch.abandoned) {
+                // The maintenance lane drains the actual I/O before releasing its reservations.
+                return Status.STALE;
+            }
+        }
+        var status = observe(pending);
         if (status == Status.SEALED || status == Status.FAILED) {
             watches.remove(expected.order().id());
             active.remove(expected.order().id()).release();
@@ -359,7 +378,7 @@ public final class CitizenTransportSealing implements AutoCloseable {
         var pending = new PendingReview(review, executor, lease, reservation);
         try {
             var target = path.toAbsolutePath();
-            pending.flight.submit(() -> {
+            pending.flight.submitRequired(() -> {
                 try {
                     return new ReviewResult(ReviewStatus.LOADED, CitizenTransportJournal.loadForReview(target, selection));
                 } catch (IOException | RuntimeException error) {
