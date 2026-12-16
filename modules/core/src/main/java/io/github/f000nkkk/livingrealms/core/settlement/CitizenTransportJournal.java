@@ -85,6 +85,13 @@ public final class CitizenTransportJournal {
         if (evidence.length == 0 || evidence.length > MAX_EVIDENCE_BYTES) {
             throw new IOException("Transport evidence exceeds record profile");
         }
+        // The host owns the complete record family exclusively. Do not manufacture
+        // a new admission for an orphaned intent, receipt or completion: cold
+        // recovery could otherwise associate old custody with the new worker.
+        if (present(admissionPath(path)) || present(path) || present(receiptPath(path))
+                || present(completionPath(path))) {
+            throw new IOException("Transport publication record family already exists");
+        }
         // Persist the selected order independently before creating any physical intent.
         seal(admissionPath(path), selection, new byte[]{ADMISSION_MARKER}, host);
         seal(path, selection, evidence, host);

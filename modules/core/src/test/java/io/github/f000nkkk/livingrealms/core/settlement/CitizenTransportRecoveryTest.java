@@ -229,4 +229,50 @@ final class CitizenTransportRecoveryTest {
         var next = CitizenTransportRecovery.reconcile(root, LIMITS, first);
         assertEquals(first, next);
     }
+
+    @Test
+    void independentlyKnownDirectionSurvivesOnlyMatchingSingleAdmission() throws IOException {
+        var a = order(1);
+        write(a, 90, PICKUP);
+        var known = new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN, Optional.of(PICKUP));
+        assertEquals(List.of(known), CitizenTransportRecovery.reconcile(root, LIMITS, List.of(known)));
+        var returning = new CitizenTransportOrders.SavedOrder(a, id(90), RECOVERY);
+        var result = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(returning));
+        assertEquals(List.of(new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN)), result);
+        var restored = CitizenTransportOrders.restoreReconciled(LIMITS, result).orElseThrow();
+        var ticket = restored.current(a.id()).orElseThrow();
+        assertTrue(restored.recoverySelection(ticket).isEmpty());
+        assertFalse(restored.unstartedRecoveryReady(ticket));
+        assertTrue(restored.ownsWorker(id(90)));
+        assertTrue(restored.holdPublication(ticket, PICKUP).isEmpty());
+        assertTrue(restored.holdPublication(ticket, DEPOSIT).isEmpty());
+    }
+
+    @Test
+    void conflictingOrderMetadataAndMalformedRecordNamesCannotReconstructCustody() throws IOException {
+        var a = order(1);
+        var selected = write(a, 90, PICKUP);
+        var intent = CitizenTransportSealing.intentPath(root, selected);
+        var original = Files.readAllBytes(intent);
+        var changed = new CitizenTransportOrders.Order(a.id(), a.kingdom(), a.settlement(), a.dimension(),
+                a.source(), a.destination(), a.resource(), a.units() + 1, a.priority());
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(changed))));
+        var illegal = CitizenTransportJournal.completionPath(intent);
+        Files.write(illegal, new byte[]{1});
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(a))));
+        assertTrue(Files.exists(illegal));
+        Files.delete(illegal);
+        for (String malformed : List.of("0000000-00000-0000-0000-000000000001", "-".repeat(36))) {
+            var invalid = root.resolve(CitizenTransportSealing.INTENT_PREFIX + malformed + "-PICKUP"
+                    + CitizenTransportSealing.INTENT_SUFFIX);
+            Files.write(invalid, new byte[]{1});
+            assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(a))));
+            assertTrue(Files.exists(invalid));
+            Files.delete(invalid);
+        }
+        assertArrayEquals(original, Files.readAllBytes(intent));
+        assertEquals(List.of(new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN, Optional.of(PICKUP))),
+                CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(a))));
+    }
+
 }

@@ -264,4 +264,190 @@ final class CitizenTransportJournalTest {
         assertThrows(IOException.class, () -> CitizenTransportJournal.load(path, chosen));
         assertThrows(IOException.class, () -> CitizenTransportJournal.load(root.resolve("missing"), chosen));
     }
+
+    @Test
+    void cleanupRetriesEveryDurabilityBarrierWithoutRetiringAnUnconfirmedOrder() throws IOException {
+        var pickup = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var deposit = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        byte[] evidence = {4, 8, 15, 16};
+        var row = new CitizenTransportOrders.SavedOrder(deposit.order(), deposit.worker(),
+                CitizenTransportOrders.Phase.RELEASE_CONFIRMED);
+        // Initial directory barrier, followed by one barrier per seven retained records.
+        for (int barrier = 1; barrier <= 8; barrier++) {
+            var directory = Files.createDirectory(root.resolve("barrier-" + barrier));
+            var first = CitizenTransportSealing.intentPath(directory, pickup);
+            var second = CitizenTransportSealing.intentPath(directory, deposit);
+            CitizenTransportJournal.sealForPublication(first, pickup, evidence, sync);
+            CitizenTransportJournal.sealForPublication(second, deposit, evidence, sync);
+            CitizenTransportJournal.sealCompletion(second, deposit, 5023,
+                    CitizenTransportJournal.evidenceIdentity(evidence), sync);
+            var domain = CitizenTransportOrders.restore(CitizenTransportOrders.DEFAULT_LIMITS, java.util.List.of(row))
+                    .orElseThrow();
+            var ticket = domain.current(row.order().id()).orElseThrow();
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            int interruptedAt = barrier;
+            assertThrows(IOException.class, () -> CitizenTransportJournal.cleanReleased(directory, row,
+                    path -> calls.incrementAndGet() == interruptedAt
+                            ? DirectorySync.Outcome.UNSUPPORTED : DirectorySync.Outcome.FORCED));
+            assertEquals(barrier, calls.get());
+            try (var remaining = Files.list(directory)) {
+                assertEquals(8 - barrier, remaining.count());
+            }
+            assertEquals(java.util.List.of(row),
+                    CitizenTransportRecovery.reconcile(directory, domain.limits(), java.util.List.of(row)));
+            assertTrue(domain.ownsWorker(row.worker()));
+            assertSame(ticket, domain.current(row.order().id()).orElseThrow());
+            assertTrue(domain.holdPublication(ticket, CitizenTransportOrders.Transfer.DEPOSIT).isEmpty());
+
+            var receipt = CitizenTransportJournal.cleanReleased(directory, row, sync);
+            assertEquals(directory.toAbsolutePath().normalize(), receipt.worldRoot());
+            assertEquals(row, receipt.released());
+            assertTrue(domain.retireReleased(ticket, receipt));
+            assertFalse(domain.retireReleased(ticket, receipt));
+            assertFalse(domain.ownsWorker(row.worker()));
+            assertTrue(CitizenTransportRecovery.reconcile(directory, domain.limits(), domain.snapshot()).isEmpty());
+            try (var remaining = Files.list(directory)) {
+                assertEquals(0, remaining.count());
+            }
+        }
+    }
+
+    @Test
+    void invalidResidualRecordsNeverDeleteAnyOtherEvidence() throws IOException {
+        var pickup = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var deposit = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        byte[] evidence = {1, 2, 3};
+        var row = new CitizenTransportOrders.SavedOrder(deposit.order(), deposit.worker(),
+                CitizenTransportOrders.Phase.RELEASE_CONFIRMED);
+        for (String scenario : java.util.List.of("missing-admission", "foreign-admission", "receipt-without-intent",
+                "short-receipt", "wrong-receipt-digest", "completion-without-receipt", "short-completion",
+                "changed-completion", "pickup-completion", "directory")) {
+            var directory = Files.createDirectory(root.resolve(scenario));
+            var first = CitizenTransportSealing.intentPath(directory, pickup);
+            var second = CitizenTransportSealing.intentPath(directory, deposit);
+            CitizenTransportJournal.sealForPublication(first, pickup, evidence, sync);
+            CitizenTransportJournal.sealForPublication(second, deposit, evidence, sync);
+            CitizenTransportJournal.sealCompletion(second, deposit, 5023,
+                    CitizenTransportJournal.evidenceIdentity(evidence), sync);
+            var admission = CitizenTransportJournal.admissionPath(second);
+            var receipt = CitizenTransportJournal.receiptPath(second);
+            var completion = CitizenTransportJournal.completionPath(second);
+            switch (scenario) {
+                case "missing-admission" -> Files.delete(admission);
+                case "foreign-admission" -> {
+                    Files.delete(admission);
+                    CitizenTransportJournal.seal(admission, selection(5, deposit.transfer()), new byte[]{1}, sync);
+                }
+                case "receipt-without-intent" -> Files.delete(second);
+                case "short-receipt" -> {
+                    Files.delete(receipt);
+                    CitizenTransportJournal.seal(receipt, deposit, new byte[]{1}, sync);
+                }
+                case "wrong-receipt-digest" -> {
+                    Files.delete(receipt);
+                    CitizenTransportJournal.seal(receipt, deposit, new byte[32], sync);
+                }
+                case "completion-without-receipt" -> Files.delete(receipt);
+                case "short-completion" -> {
+                    Files.delete(completion);
+                    CitizenTransportJournal.seal(completion, deposit, new byte[]{1}, sync);
+                }
+                case "changed-completion" -> {
+                    Files.delete(completion);
+                    byte[] wrong = java.nio.ByteBuffer.allocate(2 * Integer.BYTES + 32)
+                            .putInt(1).putInt(5023).put(new byte[32]).array();
+                    CitizenTransportJournal.seal(completion, deposit, wrong, sync);
+                }
+                case "pickup-completion" -> CitizenTransportJournal.seal(
+                        CitizenTransportJournal.completionPath(first), pickup, new byte[]{1}, sync);
+                case "directory" -> {
+                    Files.delete(completion);
+                    Files.createDirectory(completion);
+                }
+                default -> throw new AssertionError(scenario);
+            }
+            java.util.List<Path> before;
+            try (var files = Files.list(directory)) {
+                before = files.sorted().toList();
+            }
+            var bytes = new java.util.HashMap<Path, byte[]>();
+            for (var file : before) {
+                if (Files.isRegularFile(file)) bytes.put(file, Files.readAllBytes(file));
+            }
+            assertThrows(IOException.class, () -> CitizenTransportJournal.cleanReleased(directory, row,
+                    path -> fail("invalid residuals must never reach deletion barriers")), scenario);
+            try (var files = Files.list(directory)) {
+                assertEquals(before, files.sorted().toList(), scenario);
+            }
+            for (var entry : bytes.entrySet()) {
+                assertArrayEquals(entry.getValue(), Files.readAllBytes(entry.getKey()), scenario);
+            }
+            assertArrayEquals(evidence, CitizenTransportJournal.loadForReview(first, pickup));
+        }
+    }
+
+    @Test
+    void invalidPublicationAndCompletionRequestsDoNotCreateOrReplaceRecords() throws IOException {
+        var chosen = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        var path = CitizenTransportSealing.intentPath(root, chosen);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        for (byte[] invalid : new byte[][]{new byte[0], new byte[CitizenTransportJournal.MAX_EVIDENCE_BYTES + 1]}) {
+            assertThrows(IOException.class, () -> CitizenTransportJournal.seal(path, chosen, invalid, sync));
+            assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(path, chosen, invalid, sync));
+            assertFalse(Files.exists(path));
+            assertFalse(Files.exists(CitizenTransportJournal.admissionPath(path)));
+        }
+        byte[] evidence = {9, 8, 7};
+        CitizenTransportJournal.sealForPublication(path, chosen, evidence, sync);
+        var target = CitizenTransportJournal.completionPath(path);
+        String identity = CitizenTransportJournal.evidenceIdentity(evidence);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealCompletion(path, chosen, 0, identity, sync));
+        assertFalse(Files.exists(target));
+        var notReleased = new CitizenTransportOrders.SavedOrder(chosen.order(), chosen.worker(),
+                CitizenTransportOrders.Phase.DELIVERY_CONFIRMED);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.cleanReleased(root, notReleased,
+                directory -> fail("only durable release can start cleanup")));
+        CitizenTransportJournal.sealCompletion(path, chosen, 5023, identity, sync);
+        var intact = Files.readAllBytes(target);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.inspectCompletion(path, chosen, 5024));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealCompletion(path, chosen, 5023, identity,
+                directory -> DirectorySync.Outcome.UNSUPPORTED));
+        assertArrayEquals(intact, Files.readAllBytes(target));
+        assertEquals(identity, CitizenTransportJournal.inspectCompletion(path, chosen, 5023).evidenceIdentity());
+    }
+
+
+    @Test
+    void orphanedEvidenceCannotAcquireAnAdmissionForANewWorker() throws IOException {
+        var old = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        var replacement = selection(5, CitizenTransportOrders.Transfer.DEPOSIT);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        for (String kind : java.util.List.of("admission", "intent", "receipt", "completion")) {
+            var directory = Files.createDirectory(root.resolve("orphan-" + kind));
+            var path = CitizenTransportSealing.intentPath(directory, old);
+            var residual = switch (kind) {
+                case "admission" -> CitizenTransportJournal.admissionPath(path);
+                case "intent" -> path;
+                case "receipt" -> CitizenTransportJournal.receiptPath(path);
+                case "completion" -> CitizenTransportJournal.completionPath(path);
+                default -> throw new AssertionError(kind);
+            };
+            CitizenTransportJournal.seal(residual, old, new byte[]{1}, sync);
+            var bytes = Files.readAllBytes(residual);
+            assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(
+                    path, replacement, new byte[]{2}, ignored -> fail("occupied family must not start a write")));
+            try (var files = Files.list(directory)) {
+                assertEquals(java.util.List.of(residual), files.toList());
+            }
+            assertArrayEquals(bytes, Files.readAllBytes(residual));
+            assertArrayEquals(new byte[]{1}, CitizenTransportJournal.load(residual, old));
+            if (!kind.equals("admission")) {
+                assertFalse(Files.exists(CitizenTransportJournal.admissionPath(path)));
+                assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(directory,
+                        CitizenTransportOrders.DEFAULT_LIMITS, java.util.List.of()));
+            }
+        }
+    }
 }
