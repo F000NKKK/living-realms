@@ -450,4 +450,70 @@ final class CitizenTransportJournalTest {
             }
         }
     }
+
+    @Test
+    void readbackRejectsReplacedPayloadEvenWithValidChecksum() throws IOException {
+        var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var path = root.resolve("readback");
+        var replacement = new byte[]{8, 9};
+        var expected = new byte[]{1, 2};
+        var failure = assertThrows(IOException.class, () -> CitizenTransportJournal.seal(path, chosen, expected,
+                directory -> {
+                    Files.delete(path);
+                    CitizenTransportJournal.seal(path, chosen, replacement, ignored -> DirectorySync.Outcome.FORCED);
+                    return DirectorySync.Outcome.FORCED;
+                }));
+        assertEquals("Transport journal readback differs", failure.getMessage());
+        assertArrayEquals(replacement, CitizenTransportJournal.load(path, chosen));
+    }
+
+    @Test
+    void invalidAdmissionMarkerCannotAuthorizeReviewEvenWithValidIntentAndReceipt() throws IOException {
+        var chosen = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        var path = CitizenTransportSealing.intentPath(root, chosen);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        byte[] evidence = {3, 5, 7};
+        CitizenTransportJournal.sealForPublication(path, chosen, evidence, sync);
+        var admission = CitizenTransportJournal.admissionPath(path);
+        Files.delete(admission);
+        CitizenTransportJournal.seal(admission, chosen, new byte[]{2}, sync);
+        byte[] before = Files.readAllBytes(admission);
+        var failure = assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path, chosen));
+        assertEquals("Invalid transport admission", failure.getMessage());
+        assertArrayEquals(evidence, CitizenTransportJournal.load(path, chosen));
+        assertArrayEquals(before, Files.readAllBytes(admission));
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root,
+                CitizenTransportOrders.DEFAULT_LIMITS, java.util.List.of()));
+    }
+
+    @Test
+    void completionRetryCannotClaimDifferentEvidenceAfterDurabilityBarrier() throws IOException {
+        var chosen = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        var path = CitizenTransportSealing.intentPath(root, chosen);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        byte[] original = {1, 2, 3};
+        byte[] changed = {4, 5, 6};
+        String identity = CitizenTransportJournal.evidenceIdentity(original);
+        String changedIdentity = CitizenTransportJournal.evidenceIdentity(changed);
+        CitizenTransportJournal.sealForPublication(path, chosen, original, sync);
+        CitizenTransportJournal.sealCompletion(path, chosen, 5023, identity, sync);
+        var completion = CitizenTransportJournal.completionPath(path);
+        var receipt = CitizenTransportJournal.receiptPath(path);
+        var admission = CitizenTransportJournal.admissionPath(path);
+        // Fault injection at the host durability boundary: even a complete,
+        // internally consistent replacement cannot confirm the old identity.
+        var failure = assertThrows(IOException.class, () -> CitizenTransportJournal.sealCompletion(
+                path, chosen, 5023, identity, directory -> {
+                    Files.delete(completion);
+                    Files.delete(receipt);
+                    Files.delete(path);
+                    Files.delete(admission);
+                    CitizenTransportJournal.sealForPublication(path, chosen, changed, sync);
+                    CitizenTransportJournal.sealCompletion(path, chosen, 5023, changedIdentity, sync);
+                    return DirectorySync.Outcome.FORCED;
+                }));
+        assertEquals("Transport completion identity changed", failure.getMessage());
+        assertEquals(changedIdentity, CitizenTransportJournal.inspectCompletion(path, chosen, 5023).evidenceIdentity());
+        assertArrayEquals(changed, CitizenTransportJournal.loadForReview(path, chosen));
+    }
 }

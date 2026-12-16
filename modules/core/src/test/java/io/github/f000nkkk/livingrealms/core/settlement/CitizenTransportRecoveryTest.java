@@ -275,4 +275,62 @@ final class CitizenTransportRecoveryTest {
                 CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(a))));
     }
 
+
+    @Test
+    void knownCheckpointDirectionSurvivesBothAdmissionsAndCannotReplayAcrossRestarts() throws IOException {
+        var a = order(1);
+        var pickup = write(a, 90, PICKUP);
+        var deposit = write(a, 90, DEPOSIT);
+        for (var chosen : List.of(pickup, deposit)) {
+            var known = new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN,
+                    Optional.of(chosen.transfer()));
+            var first = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(known));
+            assertEquals(List.of(known), first);
+            var restored = CitizenTransportOrders.restoreReconciled(LIMITS, first).orElseThrow();
+            var ticket = restored.current(a.id()).orElseThrow();
+            assertEquals(chosen, restored.recoverySelection(ticket).orElseThrow());
+            assertFalse(restored.unstartedRecoveryReady(ticket));
+            assertTrue(restored.ownsWorker(id(90)));
+            assertTrue(restored.holdPublication(ticket, PICKUP).isEmpty());
+            assertTrue(restored.holdPublication(ticket, DEPOSIT).isEmpty());
+            assertEquals(first, CitizenTransportRecovery.reconcile(root, LIMITS, restored.snapshot()));
+        }
+    }
+
+    @Test
+    void partialPublicationAtEveryBarrierNeverBecomesExecutableAfterColdRestore() throws IOException {
+        for (var direction : List.of(PICKUP, DEPOSIT)) {
+            for (int barrier = 1; barrier <= 3; barrier++) {
+                var directory = Files.createDirectory(root.resolve(direction.name() + "-" + barrier));
+                var a = order(1);
+                var b = new CitizenTransportOrders.Order(id(2), id(12), id(13), a.dimension(),
+                        new BlockPoint(20, 64, 0), new BlockPoint(21, 64, 0), a.resource(), a.units(), a.priority());
+                var selected = new CitizenTransportJournal.Selection(a, id(90), direction);
+                var path = CitizenTransportSealing.intentPath(directory, selected);
+                var calls = new java.util.concurrent.atomic.AtomicInteger();
+                int failedBarrier = barrier;
+                assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(
+                        path, selected, new byte[]{1, 2},
+                        ignored -> calls.incrementAndGet() == failedBarrier
+                                ? DirectorySync.Outcome.UNSUPPORTED : DirectorySync.Outcome.FORCED));
+                assertEquals(barrier, calls.get());
+                var checkpoint = new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN,
+                        Optional.of(direction));
+                var rows = CitizenTransportRecovery.reconcile(directory, LIMITS, List.of(checkpoint, queued(b)));
+                assertEquals(List.of(checkpoint, queued(b)), rows);
+                var restored = CitizenTransportOrders.restoreReconciled(LIMITS, rows).orElseThrow();
+                var ticket = restored.current(a.id()).orElseThrow();
+                assertEquals(selected, restored.recoverySelection(ticket).orElseThrow());
+                assertTrue(restored.ownsWorker(id(90)));
+                assertFalse(restored.unstartedRecoveryReady(ticket));
+                assertTrue(restored.holdPublication(ticket, PICKUP).isEmpty());
+                assertTrue(restored.holdPublication(ticket, DEPOSIT).isEmpty());
+                assertTrue(restored.assign(b.id(), id(90), 180, 180, 180).isEmpty());
+                assertTrue(restored.assign(b.id(), id(91), 180, 180, 180).isPresent());
+                try (var files = Files.list(directory)) {
+                    assertEquals(barrier, files.count());
+                }
+            }
+        }
+    }
 }
