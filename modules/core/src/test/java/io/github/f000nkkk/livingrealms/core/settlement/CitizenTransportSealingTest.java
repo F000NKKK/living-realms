@@ -426,4 +426,141 @@ final class CitizenTransportSealingTest {
             assertTrue(sealing.review(path, chosen).isEmpty());
         }
     }
+
+    @Test
+    void reviewRejectsTicketReplacedDuringProjectionProbeAtConsumption() throws Exception {
+        var tasks = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(40_000_000);
+        var orders = new CitizenTransportOrders();
+        var chosen = selection(1, 10, 11, 90);
+        assertTrue(orders.submit(chosen.order()));
+        var assigned = orders.assign(chosen.order().id(), chosen.worker(), 180, 180, 180).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.UNCERTAIN,
+                orders.execute(orders.holdPublication(assigned, chosen.transfer()).orElseThrow(),
+                        () -> CitizenTransportOrders.NativeOutcome.UNCERTAIN).orElseThrow());
+        var ticket = orders.current(chosen.order().id()).orElseThrow();
+        var path = root.resolve("review-replaced");
+        CitizenTransportJournal.sealForPublication(path, chosen, new byte[]{1},
+                directory -> DirectorySync.Outcome.FORCED);
+        var replaceDuringProbe = new java.util.concurrent.atomic.AtomicBoolean(false);
+        try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(1, 1, 1, 1), memory,
+                directory -> DirectorySync.Outcome.FORCED, tasks::add)) {
+            var review = sealing.review(path, chosen).orElseThrow();
+            assertTrue(sealing.monitorReview(review, chosen, orders, ticket, () -> {
+                if (replaceDuringProbe.get()) {
+                    orders.recoverConfirmedPickup(ticket, chosen).orElseThrow();
+                }
+                return true;
+            }));
+            sealing.maintain();
+            tasks.removeFirst().run();
+            long reserved = memory.reservedBytes();
+            replaceDuringProbe.set(true);
+            var rejected = sealing.takeReview(review, chosen);
+            assertEquals(CitizenTransportSealing.ReviewStatus.STALE, rejected.status());
+            assertArrayEquals(new byte[0], rejected.evidence());
+            assertEquals(CitizenTransportOrders.Phase.CARRYING,
+                    orders.current(chosen.order().id()).orElseThrow().phase());
+            assertTrue(orders.ownsWorker(chosen.worker()));
+            assertEquals(reserved, memory.reservedBytes());
+            sealing.maintain();
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(CitizenTransportSealing.ReviewStatus.STALE, sealing.takeReview(review, chosen).status());
+            assertArrayEquals(new byte[]{1}, CitizenTransportJournal.loadForReview(path, chosen));
+        }
+    }
+
+    @Test
+    void withdrawalDuringReviewProbeIsStickyForMaintenanceAndConsumption() throws Exception {
+        for (boolean duringMaintenance : new boolean[]{true, false}) {
+            var tasks = new ArrayDeque<Runnable>();
+            var memory = new MemoryBudget(40_000_000);
+            var orders = new CitizenTransportOrders();
+            var chosen = selection(1, 10, 11, 90);
+            assertTrue(orders.submit(chosen.order()));
+            var assigned = orders.assign(chosen.order().id(), chosen.worker(), 180, 180, 180).orElseThrow();
+            assertEquals(CitizenTransportOrders.NativeOutcome.UNCERTAIN,
+                    orders.execute(orders.holdPublication(assigned, chosen.transfer()).orElseThrow(),
+                            () -> CitizenTransportOrders.NativeOutcome.UNCERTAIN).orElseThrow());
+            var ticket = orders.current(chosen.order().id()).orElseThrow();
+            var path = root.resolve("review-withdrawal-" + duringMaintenance);
+            CitizenTransportJournal.sealForPublication(path, chosen, new byte[]{2},
+                    directory -> DirectorySync.Outcome.FORCED);
+            try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(1, 1, 1, 1), memory,
+                    directory -> DirectorySync.Outcome.FORCED, tasks::add)) {
+                var review = sealing.review(path, chosen).orElseThrow();
+                assertTrue(sealing.monitorReview(review, chosen, orders, ticket, () -> {
+                    sealing.abandonReview(review);
+                    return true;
+                }));
+                try {
+                    long reserved = memory.reservedBytes();
+                    if (duringMaintenance) {
+                        sealing.maintain();
+                    }
+                    var result = sealing.takeReview(review, chosen);
+                    assertEquals(CitizenTransportSealing.ReviewStatus.STALE, result.status());
+                    assertArrayEquals(new byte[0], result.evidence());
+                    assertEquals(reserved, memory.reservedBytes());
+                    assertTrue(sealing.review(path, chosen).isEmpty());
+                } finally {
+                    tasks.removeFirst().run();
+                }
+                sealing.maintain();
+                assertEquals(0, memory.reservedBytes());
+                assertSame(ticket, orders.current(chosen.order().id()).orElseThrow());
+                assertTrue(orders.ownsWorker(chosen.worker()));
+                var fresh = sealing.review(path, chosen).orElseThrow();
+                assertTrue(sealing.monitorReview(fresh, chosen, orders, ticket, () -> true));
+                tasks.removeFirst().run();
+                var result = sealing.takeReview(fresh, chosen);
+                assertEquals(CitizenTransportSealing.ReviewStatus.LOADED, result.status());
+                assertArrayEquals(new byte[]{2}, result.evidence());
+                assertEquals(0, memory.reservedBytes());
+            }
+        }
+    }
+
+    @Test
+    void reviewRejectsThrowingProbeAndSkipsProbeForAlreadyReplacedTicket() throws Exception {
+        for (boolean replacedBeforeProbe : new boolean[]{true, false}) {
+            var tasks = new ArrayDeque<Runnable>();
+            var memory = new MemoryBudget(40_000_000);
+            var orders = new CitizenTransportOrders();
+            var chosen = selection(1, 10, 11, 90);
+            assertTrue(orders.submit(chosen.order()));
+            var assigned = orders.assign(chosen.order().id(), chosen.worker(), 180, 180, 180).orElseThrow();
+            assertEquals(CitizenTransportOrders.NativeOutcome.UNCERTAIN,
+                    orders.execute(orders.holdPublication(assigned, chosen.transfer()).orElseThrow(),
+                            () -> CitizenTransportOrders.NativeOutcome.UNCERTAIN).orElseThrow());
+            var ticket = orders.current(chosen.order().id()).orElseThrow();
+            var path = root.resolve("review-failure-" + replacedBeforeProbe);
+            CitizenTransportJournal.sealForPublication(path, chosen, new byte[]{3},
+                    directory -> DirectorySync.Outcome.FORCED);
+            var probes = new java.util.concurrent.atomic.AtomicInteger();
+            try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(1, 1, 1, 1), memory,
+                    directory -> DirectorySync.Outcome.FORCED, tasks::add)) {
+                var review = sealing.review(path, chosen).orElseThrow();
+                tasks.removeFirst().run();
+                assertFalse(sealing.monitorReview(review, chosen, orders, assigned, () -> true));
+                assertTrue(sealing.monitorReview(review, chosen, orders, ticket, () -> {
+                    probes.incrementAndGet();
+                    throw new IllegalStateException("projection no longer readable");
+                }));
+                assertFalse(sealing.monitorReview(review, chosen, orders, ticket, () -> true));
+                if (replacedBeforeProbe) {
+                    orders.recoverConfirmedPickup(ticket, chosen).orElseThrow();
+                }
+                var result = sealing.takeReview(review, chosen);
+                assertEquals(CitizenTransportSealing.ReviewStatus.STALE, result.status());
+                assertArrayEquals(new byte[0], result.evidence());
+                assertEquals(replacedBeforeProbe ? 0 : 1, probes.get());
+                assertTrue(memory.reservedBytes() > 0);
+                assertTrue(orders.ownsWorker(chosen.worker()));
+                sealing.maintain();
+                assertEquals(0, memory.reservedBytes());
+                assertArrayEquals(new byte[]{3}, CitizenTransportJournal.loadForReview(path, chosen));
+            }
+        }
+    }
 }

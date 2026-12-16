@@ -278,21 +278,30 @@ public final class CitizenTransportSealing implements AutoCloseable {
 
     private void maintainReviews(int remaining) {
         while (remaining-- > 0) {
-            var entry = reviewWatches.pollFirstEntry();
+            var entry = reviewWatches.firstEntry();
             var id = entry.getKey();
             var watch = entry.getValue();
-            if (!watch.abandoned) {
-                try {
-                    watch.abandoned = !watch.projectionCurrent.getAsBoolean();
-                } catch (RuntimeException failure) {
-                    watch.abandoned = true;
-                }
-            }
+            // Keep the watch registered while probing: explicit withdrawal must mark this same watch.
+            refreshReviewWatch(watch);
+            reviewWatches.remove(id);
             if (watch.abandoned && discardCompletedReview(watch.pending)) {
                 reviews.remove(id).release();
             } else {
                 reviewWatches.put(id, watch);
             }
+        }
+    }
+
+    private static void refreshReviewWatch(ReviewWatch watch) {
+        if (watch.abandoned) {
+            return;
+        }
+        try {
+            if (!watch.projectionCurrent.getAsBoolean()) {
+                watch.abandoned = true;
+            }
+        } catch (RuntimeException failure) {
+            watch.abandoned = true;
         }
     }
 
@@ -408,7 +417,8 @@ public final class CitizenTransportSealing implements AutoCloseable {
         }
         reviewWatches.put(selected.order().id(), new ReviewWatch(pending,
                 () -> orders.recoverySelection(ticket).filter(selected::equals).isPresent()
-                        && projectionCurrent.getAsBoolean()));
+                        && projectionCurrent.getAsBoolean()
+                        && orders.recoverySelection(ticket).filter(selected::equals).isPresent()));
         return true;
     }
 
@@ -431,15 +441,11 @@ public final class CitizenTransportSealing implements AutoCloseable {
         if (pending == null || pending.review != review || !review.selection.equals(expected))
             return new ReviewResult(ReviewStatus.STALE, new byte[0]);
         var watch = reviewWatches.get(expected.order().id());
-        if (watch != null && !watch.abandoned) {
-            try {
-                watch.abandoned = !watch.projectionCurrent.getAsBoolean();
-            } catch (RuntimeException failure) {
-                watch.abandoned = true;
+        if (watch != null) {
+            refreshReviewWatch(watch);
+            if (watch.abandoned) {
+                return new ReviewResult(ReviewStatus.STALE, new byte[0]);
             }
-        }
-        if (watch != null && watch.abandoned) {
-            return new ReviewResult(ReviewStatus.STALE, new byte[0]);
         }
         try {
             var result = pending.flight.poll().toOptional();
