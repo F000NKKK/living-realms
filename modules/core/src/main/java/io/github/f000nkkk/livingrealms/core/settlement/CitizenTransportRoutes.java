@@ -229,7 +229,7 @@ public final class CitizenTransportRoutes implements AutoCloseable {
         try {
             if (route.step != null) finishStep(route, tick, route.step.status());
         } catch (RuntimeException secondary) {
-            failure.addSuppressed(secondary);
+            if (failure != secondary) failure.addSuppressed(secondary);
         }
         route.retryAt = tick + RETRY_TICKS;
         reportFailure(route, failure);
@@ -259,7 +259,7 @@ public final class CitizenTransportRoutes implements AutoCloseable {
                 closeStep(route);
             } catch (RuntimeException problem) {
                 if (failure == null) failure = problem;
-                else failure.addSuppressed(problem);
+                else if (failure != problem) failure.addSuppressed(problem);
             }
         }
         routes.clear();

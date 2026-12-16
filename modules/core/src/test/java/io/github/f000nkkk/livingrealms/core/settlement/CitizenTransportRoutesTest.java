@@ -21,7 +21,7 @@ final class CitizenTransportRoutesTest {
         return orders.assign(order.id(), id(n + 50), 1, 1, 1).orElseThrow();
     }
 
-    private static final class Host implements CitizenTransportRoutes.Host {
+    private static class Host implements CitizenTransportRoutes.Host {
         final CitizenTransportOrders.Ticket ticket;
         final CitizenMotionReservations shared;
         BlockPoint rest;
@@ -239,5 +239,99 @@ final class CitizenTransportRoutesTest {
         }
         assertFalse(shared.covers(WORLD, at(-2)));
         assertTrue(orders.ownsWorker(a.worker()));
+    }
+
+    @Test
+    void repeatedCommitAndSaveFailureCannotStopIndependentRoute() {
+        for (boolean sameFailure : new boolean[]{true, false}) {
+            var orders = new CitizenTransportOrders();
+            var a = assigned(orders, 1, 0);
+            var b = assigned(orders, 2, 10);
+            var shared = new CitizenMotionReservations();
+            var primary = new IllegalStateException("commit failed");
+            var secondary = sameFailure ? primary : new IllegalStateException("checkpoint failed");
+            var observed = new java.util.ArrayList<RuntimeException>();
+            var first = new Host(a, shared, at(-2)) {
+                @Override public Optional<CitizenTransportMotion> startStep(BlockPoint from, BlockPoint goal) {
+                    var motion = CitizenStepMotion.between(from, goal).ok().toOptional().orElseThrow();
+                    return CitizenTransportMotion.begin(shared, a.worker(), WORLD, motion,
+                            new CitizenTransportMotion.Driver() {
+                                @Override public boolean valid(CitizenStepMotion expected, int tick) { return true; }
+                                @Override public boolean commit(CitizenStepMotion expected) {
+                                    rest = expected.end();
+                                    throw primary;
+                                }
+                                @Override public void publish(CitizenStepMotion.Sample sample) {}
+                                @Override public void interrupted(CitizenStepMotion expected) {}
+                                @Override public void arrived(CitizenStepMotion expected) {}
+                            });
+                }
+                @Override public void requestSave() { throw secondary; }
+                @Override public void failed(RuntimeException failure) { observed.add(failure); }
+            };
+            var second = new Host(b, shared, at(8));
+            try (var routes = new CitizenTransportRoutes(orders)) {
+                assertTrue(routes.admit(a, at(-1), first));
+                assertTrue(routes.admit(b, at(9), second));
+                routes.tick(0, true);
+                routes.tick(1, true);
+                for (int tick = 2; tick <= CitizenStepMotion.TICKS + 1; tick++) routes.tick(tick, true);
+                assertEquals(java.util.List.of(primary), observed);
+                assertArrayEquals(sameFailure ? new Throwable[0] : new Throwable[]{secondary},
+                        primary.getSuppressed());
+                assertFalse(shared.covers(WORLD, at(-2)));
+                assertTrue(routes.takeArrival(b));
+                assertEquals(at(9), second.rest);
+                assertEquals(1, second.saves);
+                assertTrue(orders.ownsWorker(a.worker()));
+                routes.tick(30, true);
+                assertTrue(routes.takeArrival(a));
+                assertEquals(at(-1), first.rest);
+            }
+        }
+    }
+
+    @Test
+    void shutdownDrainsAllCorridorsEvenWhenDriversShareAnException() {
+        for (boolean sameFailure : new boolean[]{true, false}) {
+            var orders = new CitizenTransportOrders();
+            var shared = new CitizenMotionReservations();
+            var primary = new IllegalStateException("interruption failed");
+            var secondary = sameFailure ? primary : new IllegalStateException("second interruption failed");
+            var routes = new CitizenTransportRoutes(orders);
+            for (int n = 1; n <= 3; n++) {
+                var ticket = assigned(orders, n, n * 10);
+                var from = at(n * 10 - 2);
+                var goal = at(n * 10 - 1);
+                RuntimeException failure = n == 1 ? primary : n == 2 ? secondary : null;
+                var host = new Host(ticket, shared, from) {
+                    @Override public Optional<CitizenTransportMotion> startStep(BlockPoint start, BlockPoint target) {
+                        var motion = CitizenStepMotion.between(start, target).ok().toOptional().orElseThrow();
+                        return CitizenTransportMotion.begin(shared, ticket.worker(), WORLD, motion,
+                                new CitizenTransportMotion.Driver() {
+                                    @Override public boolean valid(CitizenStepMotion expected, int tick) { return true; }
+                                    @Override public boolean commit(CitizenStepMotion expected) { return true; }
+                                    @Override public void publish(CitizenStepMotion.Sample sample) {}
+                                    @Override public void interrupted(CitizenStepMotion expected) {
+                                        if (failure != null) throw failure;
+                                    }
+                                    @Override public void arrived(CitizenStepMotion expected) {}
+                                });
+                    }
+                };
+                assertTrue(routes.admit(ticket, goal, host));
+            }
+            for (int tick = 0; tick < 3; tick++) routes.tick(tick, true);
+            for (int n = 1; n <= 3; n++) assertTrue(shared.covers(WORLD, at(n * 10 - 2)));
+            assertSame(primary, assertThrows(IllegalStateException.class, routes::close));
+            assertArrayEquals(sameFailure ? new Throwable[0] : new Throwable[]{secondary},
+                    primary.getSuppressed());
+            for (int n = 1; n <= 3; n++) {
+                assertFalse(shared.covers(WORLD, at(n * 10 - 2)));
+                assertFalse(routes.owns(id(n + 50)));
+                assertTrue(orders.ownsWorker(id(n + 50)));
+            }
+            routes.close();
+        }
     }
 }

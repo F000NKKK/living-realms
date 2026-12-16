@@ -16,7 +16,7 @@ final class CitizenTransportMotionTest {
     private static final BlockPoint TO = new BlockPoint(1, 64, 0);
     private static final CitizenStepMotion MOTION = CitizenStepMotion.between(FROM, TO).ok().toOptional().orElseThrow();
 
-    private static final class Driver implements CitizenTransportMotion.Driver {
+    private static class Driver implements CitizenTransportMotion.Driver {
         boolean valid = true;
         boolean accepts = true;
         boolean commitFailure;
@@ -145,6 +145,35 @@ final class CitizenTransportMotionTest {
             assertEquals(CitizenTransportMotion.Status.INTERRUPTED, step.status());
             assertEquals(0, driver.commits);
             assertEquals(1, driver.interruptions);
+            assertFalse(table.covers(WORLD, FROM));
+        }
+    }
+
+    @Test
+    void interruptionPreservesOriginalFailureAndReleasesCorridor() {
+        for (boolean sameFailure : new boolean[]{true, false}) {
+            var table = new CitizenMotionReservations();
+            var primary = new IllegalStateException("publication failed");
+            var secondary = sameFailure ? primary : new IllegalStateException("return failed");
+            var driver = new Driver() {
+                @Override public void publish(CitizenStepMotion.Sample sample) { throw primary; }
+                @Override public void interrupted(CitizenStepMotion motion) {
+                    super.interrupted(motion);
+                    throw secondary;
+                }
+            };
+            try (var step = begin(table, driver)) {
+                assertSame(primary, assertThrows(IllegalStateException.class, step::advance));
+                assertArrayEquals(sameFailure ? new Throwable[0] : new Throwable[]{secondary},
+                        primary.getSuppressed());
+                assertEquals(CitizenTransportMotion.Status.INTERRUPTED, step.status());
+                assertEquals(1, driver.interruptions);
+                assertEquals(0, driver.commits);
+                assertFalse(table.covers(WORLD, FROM));
+            }
+            try (var retry = begin(table, new Driver())) {
+                assertTrue(table.covers(WORLD, FROM));
+            }
             assertFalse(table.covers(WORLD, FROM));
         }
     }

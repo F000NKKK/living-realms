@@ -81,7 +81,7 @@ public final class CitizenTransportMotion implements AutoCloseable {
                 try {
                     interrupt();
                 } catch (RuntimeException | Error recoveryFailure) {
-                    failure.addSuppressed(recoveryFailure);
+                    if (failure != recoveryFailure) failure.addSuppressed(recoveryFailure);
                 }
             }
             throw failure;
