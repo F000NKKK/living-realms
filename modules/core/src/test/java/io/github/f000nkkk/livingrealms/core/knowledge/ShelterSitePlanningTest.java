@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -180,6 +182,191 @@ final class ShelterSitePlanningTest {
             Thread.startVirtualThread(task.get()).join();
             var result = planning.poll(scope, point -> fail("timed-out route cannot be reviewed")).toOptional().orElseThrow();
             assertTrue(result.plan().isErrAnd(ShelterBuildPlan.Failure.SEARCH_LIMIT::equals));
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void reentrantObservationsCannotRetireOrReplaceTheCurrentSnapshot() throws InterruptedException {
+        var scope = scope(0, 65);
+        var budget = new MemoryBudget(512_000);
+        var task = new AtomicReference<Runnable>();
+        var model = model();
+        try (var planning = new ShelterSitePlanning(new SingleFlight<>(task::set), () -> 0)) {
+            assertEquals(ShelterSitePlanning.Admission.CAPTURING, planning.begin(model, scope, 512, budget, id -> {
+                assertNestedOperationsRejected(planning, model, scope, budget);
+                assertEquals(0, budget.reservedBytes());
+                return COBBLE.equals(id);
+            }, 0));
+            long retained = budget.reservedBytes();
+            assertTrue(retained > 0);
+            var firstCapture = new AtomicBoolean(true);
+            finishCapture(planning, scope, point -> {
+                if (firstCapture.getAndSet(false)) {
+                    assertNestedOperationsRejected(planning, model, scope, budget);
+                    assertEquals(retained, budget.reservedBytes());
+                    assertNull(task.get());
+                }
+                return terrace(point);
+            });
+            Thread.startVirtualThread(task.get()).join();
+            assertFalse(firstCapture.get());
+            var firstReview = new AtomicBoolean(true);
+            ShelterBuildSite.Reader reviewer = point -> {
+                if (firstReview.getAndSet(false)) {
+                    assertNestedOperationsRejected(planning, model, scope, budget);
+                    assertEquals(retained, budget.reservedBytes());
+                }
+                return terrace(point);
+            };
+            for (int i = 0; i < 5; i++) {
+                assertTrue(planning.poll(scope, reviewer).isNone());
+            }
+            var answer = planning.poll(scope, reviewer).toOptional().orElseThrow();
+            assertTrue(answer.plan().isOk());
+            assertEquals(scope, answer.scope());
+            assertFalse(firstReview.get());
+            assertEquals(0, budget.reservedBytes());
+            assertEquals(ShelterSitePlanning.Pulse.IDLE, planning.pulse(scope, p -> fail("retired")));
+        }
+    }
+
+    private static void assertNestedOperationsRejected(ShelterSitePlanning planning, MaterializedShelter model,
+            ShelterSitePlanning.Scope scope, MemoryBudget budget) {
+        assertThrows(IllegalStateException.class, planning::invalidate);
+        assertThrows(IllegalStateException.class, planning::close);
+        assertThrows(IllegalStateException.class, () -> planning.begin(model, scope, 512, budget,
+                id -> fail("nested material observation"), 0));
+        assertThrows(IllegalStateException.class, () -> planning.pulse(scope, p -> fail("nested capture")));
+        assertThrows(IllegalStateException.class, () -> planning.poll(scope, p -> fail("nested review")));
+    }
+
+    @Test
+    void captureAndReviewCallbackFailureReleaseTheSnapshotAndAllowFreshWork() throws InterruptedException {
+        var scope = scope(0, 65);
+        var budget = new MemoryBudget(512_000);
+        var task = new AtomicReference<Runnable>();
+        var model = model();
+        var failure = new IllegalStateException("terrain observation failed");
+        try (var planning = new ShelterSitePlanning(new SingleFlight<>(task::set), () -> 0)) {
+            assertSame(failure, assertThrows(IllegalStateException.class, () ->
+                    planning.begin(model, scope, 512, budget, id -> { throw failure; }, 0)));
+            assertEquals(0, budget.reservedBytes());
+            assertEquals(ShelterSitePlanning.Admission.CAPTURING,
+                    planning.begin(model, scope, 512, budget, COBBLE::equals, 0));
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                    () -> planning.pulse(scope, point -> { throw failure; })));
+            assertNull(task.get());
+            assertEquals(0, budget.reservedBytes());
+            assertEquals(ShelterSitePlanning.Admission.CAPTURING,
+                    planning.begin(model, scope, 512, budget, COBBLE::equals, 0));
+            finishCapture(planning, scope, ShelterSitePlanningTest::terrace);
+            Thread.startVirtualThread(task.get()).join();
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                    () -> planning.poll(scope, point -> { throw failure; })));
+            assertEquals(0, budget.reservedBytes());
+            assertEquals(ShelterSitePlanning.Pulse.IDLE, planning.pulse(scope, p -> fail("failed review retired")));
+            assertEquals(ShelterSitePlanning.Admission.CAPTURING,
+                    planning.begin(model, scope, 512, budget, COBBLE::equals, 0));
+            planning.invalidate();
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void rejectedWorkerSubmissionDoesNotPinTheSiteAndClosedPlannerStaysClosed() throws InterruptedException {
+        var scope = scope(0, 65);
+        var budget = new MemoryBudget(512_000);
+        var task = new AtomicReference<Runnable>();
+        var reject = new AtomicBoolean(true);
+        var refused = new RejectedExecutionException("injected rejection");
+        var model = model();
+        var planning = new ShelterSitePlanning(new SingleFlight<>(work -> {
+            if (reject.getAndSet(false)) {
+                throw refused;
+            }
+            task.set(work);
+        }), () -> 0);
+        try (planning) {
+            assertEquals(ShelterSitePlanning.Admission.CAPTURING,
+                    planning.begin(model, scope, 512, budget, COBBLE::equals, 0));
+            for (int i = 0; i < 5; i++) {
+                assertEquals(ShelterSitePlanning.Pulse.CAPTURING,
+                        planning.pulse(scope, ShelterSitePlanningTest::terrace));
+            }
+            assertSame(refused, assertThrows(RejectedExecutionException.class,
+                    () -> planning.pulse(scope, ShelterSitePlanningTest::terrace)));
+            assertEquals(0, budget.reservedBytes());
+            assertNull(task.get());
+            assertEquals(ShelterSitePlanning.Admission.CAPTURING,
+                    planning.begin(model, scope, 512, budget, COBBLE::equals, 0));
+            finishCapture(planning, scope, ShelterSitePlanningTest::terrace);
+            Thread.startVirtualThread(task.get()).join();
+            assertTrue(planning.poll(scope, ShelterSitePlanningTest::terrace).isNone());
+            assertTrue(budget.reservedBytes() > 0);
+            planning.invalidate();
+            assertEquals(0, budget.reservedBytes());
+        }
+        assertEquals(ShelterSitePlanning.Admission.INVALID,
+                planning.begin(model, scope, 512, budget, id -> fail("closed"), 0));
+        assertEquals(ShelterSitePlanning.Pulse.IDLE, planning.pulse(scope, p -> fail("closed")));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void reviewScopeChangeReleasesObservedWorkerBeforeReturningToIdle() throws InterruptedException {
+        var scope = scope(0, 65);
+        var edited = scope(1, 65);
+        var budget = new MemoryBudget(512_000);
+        var task = new AtomicReference<Runnable>();
+        var model = model();
+        try (var planning = new ShelterSitePlanning(new SingleFlight<>(task::set), () -> 0)) {
+            for (boolean changeDuringPoll : new boolean[]{false, true}) {
+                assertEquals(ShelterSitePlanning.Admission.CAPTURING,
+                        planning.begin(model, scope, 512, budget, COBBLE::equals, 0));
+                finishCapture(planning, scope, ShelterSitePlanningTest::terrace);
+                Thread.startVirtualThread(task.get()).join();
+                assertTrue(planning.poll(scope, ShelterSitePlanningTest::terrace).isNone());
+                assertTrue(budget.reservedBytes() > 0);
+                if (changeDuringPoll) {
+                    assertTrue(planning.poll(edited, p -> fail("no old cells after revision change")).isNone());
+                } else {
+                    assertEquals(ShelterSitePlanning.Pulse.STALE,
+                            planning.pulse(edited, p -> fail("no old capture after revision change")));
+                }
+                assertEquals(0, budget.reservedBytes());
+                assertEquals(ShelterSitePlanning.Pulse.IDLE, planning.pulse(scope, p -> fail("old review retired")));
+            }
+        }
+    }
+
+    @Test
+    void ownerCaptureAndReviewYieldAtTheTimeBoundaryWithoutLosingTheirPlace() throws InterruptedException {
+        var scope = scope(0, 65);
+        var budget = new MemoryBudget(512_000);
+        var task = new AtomicReference<Runnable>();
+        var clock = new AtomicLong();
+        var step = new AtomicLong();
+        try (var planning = new ShelterSitePlanning(new SingleFlight<>(task::set),
+                () -> clock.getAndAdd(step.get()))) {
+            assertEquals(ShelterSitePlanning.Admission.CAPTURING,
+                    planning.begin(model(), scope, 512, budget, COBBLE::equals, 0));
+            step.set(TimeUnit.MILLISECONDS.toNanos(1));
+            assertEquals(ShelterSitePlanning.Pulse.CAPTURING,
+                    planning.pulse(scope, p -> fail("capture time slice exhausted")));
+            assertNull(task.get());
+            step.set(0);
+            finishCapture(planning, scope, ShelterSitePlanningTest::terrace);
+            Thread.startVirtualThread(task.get()).join();
+            step.set(TimeUnit.MILLISECONDS.toNanos(1));
+            assertTrue(planning.poll(scope, p -> fail("review time slice exhausted")).isNone());
+            assertTrue(budget.reservedBytes() > 0);
+            step.set(0);
+            for (int i = 0; i < 5; i++) {
+                assertTrue(planning.poll(scope, ShelterSitePlanningTest::terrace).isNone());
+            }
+            assertTrue(planning.poll(scope, ShelterSitePlanningTest::terrace)
+                    .toOptional().orElseThrow().plan().isOk());
             assertEquals(0, budget.reservedBytes());
         }
     }

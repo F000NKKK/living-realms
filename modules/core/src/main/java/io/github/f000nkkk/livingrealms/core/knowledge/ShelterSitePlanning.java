@@ -21,7 +21,10 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
-/** One transient whole-site proposal; does not reserve stock, authorize actions, or edit the world. */
+/**
+ * One transient whole-site proposal; does not reserve stock, authorize actions, or edit the world.
+ * Owner callbacks may observe the world but cannot reenter this planner.
+ */
 public final class ShelterSitePlanning implements AutoCloseable {
     private static final int CAPTURE_CELLS = 128;
     private static final long CAPTURE_NANOS = 1_000_000;
@@ -54,6 +57,7 @@ public final class ShelterSitePlanning implements AutoCloseable {
     private Outcome review;
     private int validated;
     private boolean closed;
+    private boolean operationActive;
 
     public ShelterSitePlanning() {
         this(new SingleFlight<>(), System::nanoTime);
@@ -67,67 +71,75 @@ public final class ShelterSitePlanning implements AutoCloseable {
     /** Check actual block id/class on the owner; do not retain the validator. */
     public Admission begin(MaterializedShelter blueprint, Scope scope, int attempts, MemoryBudget budget,
             Predicate<NamespacedId> fullSolid, int possibleSupports) {
-        checkOwner();
-        if (closed) return Admission.INVALID;
-        if (capturing != null || pending != null) return Admission.BUSY;
-        int cells = ShelterBuildSite.wholeVolume(blueprint, scope.site(), scope.refuge(), attempts, possibleSupports);
-        if (cells == 0 || blueprint.blockCounts().stream().anyMatch(block -> !fullSolid.test(block.block()))) {
-            return Admission.INVALID;
-        }
-        long bytes = SNAPSHOT_OVERHEAD + cells + (long) RETAINED_BYTES_PER_ACTION
-                * (blueprint.cellCount() + 2 * possibleSupports);
-        var lease = budget.reserve(bytes).ok().toOptional();
-        if (lease.isEmpty()) return Admission.MEMORY_REFUSED;
-        var held = lease.orElseThrow();
+        enterOperation();
         try {
-            capturing = new Snapshot(scope, blueprint, attempts, possibleSupports, cells, budget, held, time);
-            return Admission.CAPTURING;
-        } catch (RuntimeException | Error failure) {
-            held.close();
-            throw failure;
+            if (closed) return Admission.INVALID;
+            if (capturing != null || pending != null) return Admission.BUSY;
+            int cells = ShelterBuildSite.wholeVolume(blueprint, scope.site(), scope.refuge(), attempts, possibleSupports);
+            if (cells == 0 || blueprint.blockCounts().stream().anyMatch(block -> !fullSolid.test(block.block()))) {
+                return Admission.INVALID;
+            }
+            long bytes = SNAPSHOT_OVERHEAD + cells + (long) RETAINED_BYTES_PER_ACTION
+                    * (blueprint.cellCount() + 2 * possibleSupports);
+            var lease = budget.reserve(bytes).ok().toOptional();
+            if (lease.isEmpty()) return Admission.MEMORY_REFUSED;
+            var held = lease.orElseThrow();
+            try {
+                capturing = new Snapshot(scope, blueprint, attempts, possibleSupports, cells, budget, held, time);
+                return Admission.CAPTURING;
+            } catch (RuntimeException | Error failure) {
+                held.close();
+                throw failure;
+            }
+        } finally {
+            operationActive = false;
         }
     }
 
     /** At most 128 canonical cells and approximately one millisecond (a single native read may overrun). */
     public Pulse pulse(Scope current, ShelterBuildSite.Reader ownerRead) {
-        checkOwner();
-        if (capturing == null) {
-            if (pending == null) return Pulse.IDLE;
-            if (!pending.scope.equals(current)) {
-                invalidate();
+        enterOperation();
+        try {
+            if (capturing == null) {
+                if (pending == null) return Pulse.IDLE;
+                if (!pending.scope.equals(current)) {
+                    invalidateCurrent();
+                    return Pulse.STALE;
+                }
+                if (pending.cancelled.get()) return Pulse.STALE;
+                return review == null ? Pulse.WORKING : Pulse.VALIDATING;
+            }
+            if (!capturing.scope.equals(current)) {
+                invalidateCurrent();
                 return Pulse.STALE;
             }
-            if (pending.cancelled.get()) return Pulse.STALE;
-            return review == null ? Pulse.WORKING : Pulse.VALIDATING;
-        }
-        if (!capturing.scope.equals(current)) {
-            invalidate();
-            return Pulse.STALE;
-        }
-        var snapshot = capturing;
-        try {
-            long pulse = time.getAsLong();
-            for (int i = 0; i < CAPTURE_CELLS && snapshot.count < snapshot.samples.length
-                    && time.getAsLong() - pulse < CAPTURE_NANOS; i++) {
-                int index = snapshot.count;
-                var sample = requireNonNull(ownerRead.read(snapshot.point(index)));
-                if (sample == ShelterBuildSite.Sample.UNKNOWN) {
-                    snapshot.lease.close();
-                    capturing = null;
-                    return Pulse.UNKNOWN;
+            var snapshot = capturing;
+            try {
+                long pulse = time.getAsLong();
+                for (int i = 0; i < CAPTURE_CELLS && snapshot.count < snapshot.samples.length
+                        && time.getAsLong() - pulse < CAPTURE_NANOS; i++) {
+                    int index = snapshot.count;
+                    var sample = requireNonNull(ownerRead.read(snapshot.point(index)));
+                    if (sample == ShelterBuildSite.Sample.UNKNOWN) {
+                        snapshot.lease.close();
+                        capturing = null;
+                        return Pulse.UNKNOWN;
+                    }
+                    snapshot.samples[index] = (byte) sample.ordinal();
+                    snapshot.count++;
                 }
-                snapshot.samples[index] = (byte) sample.ordinal();
-                snapshot.count++;
+                if (snapshot.count != snapshot.samples.length) return Pulse.CAPTURING;
+                worker.submitRequired(snapshot::solve);
+                capturing = null;
+                pending = snapshot;
+                return Pulse.WORKING;
+            } catch (RuntimeException | Error failure) {
+                snapshot.lease.close();
+                capturing = null;
+                throw failure;
             }
-            if (snapshot.count != snapshot.samples.length) return Pulse.CAPTURING;
-            if (!worker.submit(snapshot::solve)) throw new IllegalStateException("Shelter worker already occupied");
-            capturing = null;
-            pending = snapshot;
-            return Pulse.WORKING;
-        } catch (RuntimeException | Error failure) {
-            snapshot.lease.close();
-            capturing = null;
-            throw failure;
+        } finally {
+            operationActive = false;
         }
     }
 
@@ -136,40 +148,45 @@ public final class ShelterSitePlanning implements AutoCloseable {
      * a successful proposal. The host still needs exact scope and native checks on use.
      */
     public Option<Outcome> poll(Scope current, ShelterBuildSite.Reader ownerRead) {
-        checkOwner();
-        if (pending == null) return none();
-        if (!pending.scope.equals(current)) {
-            invalidate();
-            if (pending == null) return none();
-        }
+        enterOperation();
         try {
-            if (review == null) {
-                var ready = worker.poll().toOptional();
-                if (ready.isEmpty()) return none();
-                review = ready.orElseThrow();
+            if (pending == null) return none();
+            if (!pending.scope.equals(current)) {
+                invalidateCurrent();
+                if (pending == null) return none();
             }
-            if (pending.cancelled.get()) {
-                retire();
-                return none();
-            }
-            if (review.plan().isOk()) {
-                long pulse = time.getAsLong();
-                for (int i = 0; i < CAPTURE_CELLS && validated < pending.samples.length
-                        && time.getAsLong() - pulse < CAPTURE_NANOS; i++) {
-                    if (requireNonNull(ownerRead.read(pending.point(validated))).ordinal() != pending.samples[validated]) {
-                        retire();
-                        return none();
-                    }
-                    validated++;
+            try {
+                if (review == null) {
+                    var ready = worker.poll().toOptional();
+                    if (ready.isEmpty()) return none();
+                    review = ready.orElseThrow();
                 }
-                if (validated != pending.samples.length) return none();
+                if (pending.cancelled.get()) {
+                    retire();
+                    return none();
+                }
+                if (review.plan().isOk()) {
+                    long pulse = time.getAsLong();
+                    for (int i = 0; i < CAPTURE_CELLS && validated < pending.samples.length
+                            && time.getAsLong() - pulse < CAPTURE_NANOS; i++) {
+                        var observed = requireNonNull(ownerRead.read(pending.point(validated)));
+                        if (observed.ordinal() != pending.samples[validated]) {
+                            retire();
+                            return none();
+                        }
+                        validated++;
+                    }
+                    if (validated != pending.samples.length) return none();
+                }
+                var answer = review;
+                retire();
+                return some(answer);
+            } catch (RuntimeException | Error failure) {
+                retire();
+                throw failure;
             }
-            var answer = review;
-            retire();
-            return some(answer);
-        } catch (RuntimeException | Error failure) {
-            retire();
-            throw failure;
+        } finally {
+            operationActive = false;
         }
     }
 
@@ -183,6 +200,10 @@ public final class ShelterSitePlanning implements AutoCloseable {
     /** Discard capturing/review immediately; the active worker releases only after its bounded result. */
     public void invalidate() {
         checkOwner();
+        invalidateCurrent();
+    }
+
+    private void invalidateCurrent() {
         if (capturing != null) {
             capturing.lease.close();
             capturing = null;
@@ -201,8 +222,16 @@ public final class ShelterSitePlanning implements AutoCloseable {
         }
     }
 
+    private void enterOperation() {
+        checkOwner();
+        operationActive = true;
+    }
+
     private void checkOwner() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Site planning belongs to its owner");
+        // Terrain and material observations are synchronous, read-only ports. A nested
+        // mutation could otherwise retire the snapshot before the outer call submits it.
+        if (operationActive) throw new IllegalStateException("Site planning operation already active");
     }
 
     private static final class Snapshot {
