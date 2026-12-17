@@ -112,16 +112,21 @@ final class MinecraftCookingWorkOrder {
                 || !MinecraftVanillaRecipes.current(world, type, approved.recipe().input(), approved.recipe())) {
             return false;
         }
-        var fresh = plan(station, approved.inputSlot(), approved.fuelSlot(), approved.outputSlot(),
-                approved.recipe(), offeredFuel, burning, isFuel);
-        if (!same(approved, fresh)) return false;
-        for (var guard : approved.guards()) {
-            if (guard.index() >= station.getContainerSize()
-                    || !ItemStack.matches(station.getItem(guard.index()), guard.before())) return false;
-        }
+        if (!current(station, approved, offeredFuel, burning, isFuel)) return false;
         for (var slot : approved.slots()) station.setItem(slot.index(), slot.after());
         if (!approved.slots().isEmpty()) station.setChanged();
         return true;
+    }
+
+    /** Revalidates all input, fuel and output snapshots without mutating the station. */
+    static boolean current(Container station, Plan approved, ItemStack offeredFuel, boolean burning,
+            Predicate<ItemStack> isFuel) {
+        if (station == null || approved == null || offeredFuel == null || isFuel == null) return false;
+        var fresh = plan(station, approved.inputSlot(), approved.fuelSlot(), approved.outputSlot(),
+                approved.recipe(), offeredFuel, burning, isFuel);
+        if (!same(approved, fresh)) return false;
+        return approved.guards().stream().allMatch(guard -> guard.index() < station.getContainerSize()
+                && ItemStack.matches(station.getItem(guard.index()), guard.before()));
     }
 
     private static boolean same(Plan left, Plan right) {
