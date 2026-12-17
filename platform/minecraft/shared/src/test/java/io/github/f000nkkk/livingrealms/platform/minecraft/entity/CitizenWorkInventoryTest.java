@@ -62,7 +62,7 @@ final class CitizenWorkInventoryTest {
     }
 
     @Test
-    void breadAndWheatCustodySurviveReloadWithoutDuplicatingSlots() {
+    void ironCargoSurvivesReloadWithoutDuplicatingSlots() {
         var inventory = new CitizenWorkInventory();
         var other = new UUID(0, 4);
         // The lightweight bootstrap does not bind item components. The
