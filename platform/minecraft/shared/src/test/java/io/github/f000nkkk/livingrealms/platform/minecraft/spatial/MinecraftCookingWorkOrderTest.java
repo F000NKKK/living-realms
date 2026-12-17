@@ -47,6 +47,9 @@ final class MinecraftCookingWorkOrderTest {
 
         assertNotNull(approved);
         assertEquals(2, approved.slots().size());
+        assertEquals(3, approved.guards().size());
+        assertTrue(approved.guards().stream().anyMatch(slot -> slot.index() == 2
+                && slot.before().isEmpty()));
         assertTrue(approved.slots().stream().anyMatch(slot -> slot.index() == 0
                 && slot.after().is(Items.RAW_IRON) && slot.after().getCount() == 1));
         assertTrue(approved.slots().stream().anyMatch(slot -> slot.index() == 1
@@ -114,6 +117,29 @@ final class MinecraftCookingWorkOrderTest {
         assertNull(MinecraftCookingWorkOrder.plan(station, 0, 1, 3, recipe(),
                 new ItemStack(Items.COAL), false, FUEL));
         assertNull(plan(station, new ItemStack(Items.COAL, 65), false));
+    }
+
+    @Test
+    void revalidationRejectsAnyInputFuelOrOutputSlotChange() {
+        var station = station();
+        var approved = plan(station, new ItemStack(Items.COAL, 4), false);
+        assertNotNull(approved);
+        assertTrue(MinecraftCookingWorkOrder.current(station, approved,
+                new ItemStack(Items.COAL, 4), false, FUEL));
+
+        station.setItem(2, new ItemStack(Items.IRON_INGOT));
+        assertFalse(MinecraftCookingWorkOrder.current(station, approved,
+                new ItemStack(Items.COAL, 4), false, FUEL));
+
+        station.setItem(2, ItemStack.EMPTY);
+        station.setItem(1, new ItemStack(Items.CHARCOAL));
+        assertFalse(MinecraftCookingWorkOrder.current(station, approved,
+                new ItemStack(Items.COAL, 4), false, FUEL));
+
+        station.setItem(1, ItemStack.EMPTY);
+        station.setItem(0, new ItemStack(Items.RAW_GOLD));
+        assertFalse(MinecraftCookingWorkOrder.current(station, approved,
+                new ItemStack(Items.COAL, 4), false, FUEL));
     }
 
     @Test
