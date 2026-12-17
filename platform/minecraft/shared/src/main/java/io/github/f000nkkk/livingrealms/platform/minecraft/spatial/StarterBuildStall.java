@@ -21,6 +21,14 @@ final class StarterBuildStall {
 
     enum TravelArrival { REACHED, WAIT_FOR_PROJECTION, UNREACHED }
 
+    /** Extend a monotonic lease only for admitted progress; saturate instead of wrapping at Long.MAX_VALUE. */
+    static long extendLease(long current, long now, long duration, boolean eligible) {
+        if (duration <= 0) throw new IllegalArgumentException("Nonpositive lease duration");
+        if (!eligible) return current;
+        long deadline = now > Long.MAX_VALUE - duration ? Long.MAX_VALUE : now + duration;
+        return Math.max(current, deadline);
+    }
+
     /** Logical arrival alone cannot authorize work. A temporarily missing or stale projection
      * is not a rejected route; reconciliation may restore the very same stance. */
     static TravelArrival arrival(BlockPoint goal, Option<BlockPoint> logicalRest, Predicate<BlockPoint> liveAt) {
