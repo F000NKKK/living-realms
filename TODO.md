@@ -1285,3 +1285,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Allow ordinary iron ingots (bounded work batches, no custom components) in persisted resident work cargo so a future furnace output can use the same custody and save/reload path as raw iron. Added codec round-trip coverage for raw iron and ingots. Direct commits `de5c303`, `228dc48`, `9122f08`; furnace dispatch and in-game verification remain open; CI pending.
 
 - [x] Verify iron ingots pass the same bounded ordinary-cargo admission and stock-capacity checks as raw iron; reject oversized and custom-named stacks. Direct commit `314b135`; CI pending.
+
+- [x] Extend the existing vanilla-recipe starter tool planner with an iron-pickaxe tier. It plans an atomic debit of three ordinary iron ingots and two sticks, preserves unrelated raw iron/cobblestone, and rejects stale stock before publication. Added a regression for exact slot changes and stale ingredient detection. Direct commits `4f70494` and `5e38e15`; automatic furnace production and in-game verification remain open; CI pending.
