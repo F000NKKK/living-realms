@@ -1277,3 +1277,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - Push implementation, regression tests and the matching `TODO.md` update directly to the default branch (`master`). Do not create pull requests for routine development. Run the existing CI after each direct push and fix failures without weakening quality gates.
 
 - [x] Add native `MinecraftWorkCargo.room` regression coverage for partial matching stacks, full or mismatched storage, empty slots, unsupported items, modified stacks and unavailable storage. Directly committed to `master`; CI verification pending.
+
+- [x] Make work-cargo capacity prediction respect each destination slot's `canPlaceItem` policy and the container's actual stack limit; compare full item/components identity before counting partial-stack room. Added regressions for rejecting slots and reduced-capacity containers. Direct commits `7d36483` and `982c174`; CI verification pending.
