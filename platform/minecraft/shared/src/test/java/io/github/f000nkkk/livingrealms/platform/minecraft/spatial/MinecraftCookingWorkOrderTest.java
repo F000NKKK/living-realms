@@ -143,6 +143,25 @@ final class MinecraftCookingWorkOrderTest {
     }
 
     @Test
+    void fuelPolicyCannotMutateStationOrOfferedStacks() {
+        var station = station();
+        var offered = new ItemStack(Items.COAL, 4);
+        Predicate<ItemStack> destructivePolicy = stack -> {
+            stack.setCount(0);
+            return true;
+        };
+
+        var approved = MinecraftCookingWorkOrder.plan(station, 0, 1, 2, recipe(), offered,
+                false, destructivePolicy);
+
+        assertNotNull(approved);
+        assertEquals(4, offered.getCount());
+        assertTrue(station.getItem(1).isEmpty());
+        assertEquals(4, approved.slots().stream().filter(slot -> slot.index() == 1)
+                .findFirst().orElseThrow().after().getCount());
+    }
+
+    @Test
     void approvedSlotSnapshotsAreDefensive() {
         var before = new ItemStack(Items.RAW_IRON);
         var after = new ItemStack(Items.RAW_IRON, 2);
