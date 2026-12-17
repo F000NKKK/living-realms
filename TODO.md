@@ -1265,3 +1265,8 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [ ] Use a settlement-backed personal inventory and extend shared work rules to roadwork.
 - [ ] Extend the reusable stock selector to other jobs and turn delivered raw iron into ingots; automate dispatch when the inputs are ready.
 - [ ] Produce stone tools from cobblestone and connect automatic dispatch. Evaluate any stronger cross-storage persistence contract separately from normal vanilla saves.
+
+
+## Current quality-gate follow-up
+
+- [x] Add a direct `ShelterSiteClaims` regression for same-dimension overlapping active construction grids and identical coordinates in a different dimension. No production behavior or coverage thresholds changed. CI for PR #4 is pending; verify the new test and the existing full quality gates before merging.
