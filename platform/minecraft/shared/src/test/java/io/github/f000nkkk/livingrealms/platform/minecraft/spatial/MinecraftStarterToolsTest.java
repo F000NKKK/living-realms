@@ -164,4 +164,28 @@ final class MinecraftStarterToolsTest {
         assertFalse(MinecraftStarterTools.current(bin, plan));
         assertTrue(MinecraftStarterTools.plan(bin, output, MinecraftStarterTools.Tier.IRON).isNone());
     }
+    @Test
+    void craftingPlanRespectsContainerSpecificStackLimit() {
+        var limited = new SimpleContainer(8) {
+            @Override
+            public int getMaxStackSize() {
+                return 1;
+            }
+        };
+        limited.setItem(0, stack(Items.OAK_LOG, 2));
+        var plan = MinecraftStarterTools.plan(limited, result(), MinecraftStarterTools.Tier.WOODEN)
+                .toOptional().orElseThrow();
+        assertEquals(4, plan.slots().size());
+        assertTrue(plan.slots().stream().allMatch(slot -> slot.after().isEmpty()
+                || slot.after().getCount() <= 1));
+
+        var tooSmall = new SimpleContainer(5) {
+            @Override
+            public int getMaxStackSize() {
+                return 1;
+            }
+        };
+        tooSmall.setItem(0, stack(Items.OAK_LOG, 2));
+        assertTrue(MinecraftStarterTools.plan(tooSmall, result(), MinecraftStarterTools.Tier.WOODEN).isNone());
+    }
 }
