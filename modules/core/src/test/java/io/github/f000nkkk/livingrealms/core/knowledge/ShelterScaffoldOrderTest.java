@@ -225,6 +225,85 @@ final class ShelterScaffoldOrderTest {
     }
 
 
+
+    @Test
+    void rejectsImpossibleCheckpointSerialsBeforeReadingTerrainOrPublishing(@TempDir Path directory)
+            throws IOException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var id = order.identity();
+        var path = directory.resolve("invalid.lrsc");
+        for (var invalid : List.of(
+                new Checkpoint(id, new Progress(0, false, 0), 1),
+                new Checkpoint(id, new Progress(1, false, 0), 0),
+                new Checkpoint(id, new Progress(2, false, 0), 1),
+                new Checkpoint(id, new Progress(2, true, 0), 2),
+                new Checkpoint(id, new Progress(2, true, 1), 3),
+                new Checkpoint(id, new Progress(2, true, 2), 4))) {
+            assertEquals(Failure.INVALID_PROGRESS, order.prepare(invalid,
+                    point -> fail("impossible checkpoint must not read terrain")).err().toOptional().orElseThrow());
+            var record = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, invalid);
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffold(path, approved, SITE, record));
+            assertFalse(Files.exists(path));
+        }
+
+        // A repair advances the serial only. It must remain valid across save/reload.
+        var installed = new Checkpoint(id, new Progress(2, false, 0), 2);
+        var repair = order.prepare(installed, point -> point.equals(B.point())
+                ? Observation.ABSENT : Observation.OWNED).ok().toOptional().orElseThrow();
+        assertEquals(new Decision(Kind.REPAIR, some(B)), repair.decision());
+        var repaired = order.confirm(installed, repair, Confirmation.SUPPORT_PRESENT).ok().toOptional().orElseThrow();
+        assertEquals(installed.progress(), repaired.progress());
+        assertEquals(3L, repaired.serial());
+        var record = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, repaired);
+        var checkpointPath = directory.resolve("repaired.lrsc");
+        String identity = ShelterPlacementJournal.saveScaffold(checkpointPath, approved, SITE, record);
+        var restored = ShelterPlacementJournal.loadScaffold(checkpointPath, approved, SITE, identity);
+        assertEquals(record, restored);
+        var resumed = bind(approved, restored.refuge(), SITE, restored.schedule()).ok().toOptional().orElseThrow();
+        var build = resumed.prepare(restored.checkpoint(), point -> Observation.OWNED).ok().toOptional().orElseThrow();
+        assertEquals(Kind.BUILD, build.decision().kind());
+        var built = resumed.confirm(restored.checkpoint(), build, Confirmation.PERMANENT_VERIFIED)
+                .ok().toOptional().orElseThrow();
+        assertEquals(new Progress(2, true, 0), built.progress());
+        assertEquals(4L, built.serial());
+    }
+
+    @Test
+    void refusesForeignOrImpossiblePreparedCursorBeforeObservingSupports() {
+        var approved = approved();
+        var order = bind(approved, REFUGE, SITE, schedule(approved)).ok().toOptional().orElseThrow();
+        var id = order.identity();
+        var foreign = new Identity(id.order(), id.settlement(), id.worker(), new Revision(8), id.dimension());
+        assertEquals(Failure.STALE_ORDER, order.prepare(new Checkpoint(foreign, new Progress(0, false, 0), 0),
+                point -> fail("foreign checkpoint")).err().toOptional().orElseThrow());
+        for (var progress : List.of(new Progress(-1, false, 0), new Progress(3, false, 0),
+                new Progress(2, true, -1), new Progress(2, true, 3), new Progress(1, true, 0),
+                new Progress(2, false, 1))) {
+            assertEquals(Failure.INVALID_PROGRESS, order.prepare(new Checkpoint(id, progress, 10),
+                    point -> fail("invalid progress")).err().toOptional().orElseThrow());
+        }
+    }
+
+    @Test
+    void authoredSupportPointsKeepExactOrderAndNeverOccupyTheWorkersHead() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        assertEquals(2, order.supportCount());
+        assertEquals(A.point(), order.installPoint(0));
+        assertEquals(B.point(), order.installPoint(1));
+        assertThrows(IndexOutOfBoundsException.class, () -> order.installPoint(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> order.installPoint(order.supportCount()));
+
+        var head = new BlockPoint(REFUGE.x(), REFUGE.y() + 1, REFUGE.z());
+        var blocked = new ShelterBuildSite.SupportAction(head, REFUGE);
+        var invalid = new ShelterBuildSite.Schedule(List.of(blocked), schedule.permanent(), List.of(blocked));
+        assertEquals(Failure.INVALID_SCHEDULE, bind(approved, REFUGE, SITE, invalid).err().toOptional().orElseThrow());
+    }
+
+
     @Test
     void persistsExactSelectedScaffoldScheduleAndResumesRepairOrCleanup(@TempDir Path directory)
             throws IOException {

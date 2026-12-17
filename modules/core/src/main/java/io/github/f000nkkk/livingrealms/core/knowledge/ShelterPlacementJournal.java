@@ -230,16 +230,10 @@ public final class ShelterPlacementJournal {
         var order = bound.ok().toOptional().orElseThrow();
         var checkpoint = saved.checkpoint();
         var p = checkpoint.progress();
-        int count = saved.schedule().install().size();
-        if (!order.identity().equals(checkpoint.identity()) || p == null
-                || p.installed() < 0 || p.installed() > count
-                || p.removed() < 0 || p.removed() > count
-                || (p.permanentComplete() && p.installed() != count)
-                || (!p.permanentComplete() && p.removed() != 0)) {
+        if (!order.identity().equals(checkpoint.identity()) || p == null || !order.hasValidProgress(p)) {
             throw new IOException("Invalid scaffold checkpoint");
         }
-        long minimum = (long) p.installed() + p.removed() + (p.permanentComplete() ? 1 : 0);
-        if (checkpoint.serial() < minimum || (p.installed() == 0 && checkpoint.serial() != 0)) {
+        if (!ShelterScaffoldOrder.hasValidCheckpointSerial(p, checkpoint.serial())) {
             throw new IOException("Invalid scaffold checkpoint serial");
         }
         return order;

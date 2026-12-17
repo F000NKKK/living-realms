@@ -112,11 +112,30 @@ public final class ShelterScaffoldOrder {
         requireNonNull(progress);
         requireNonNull(reader);
         if (!identity.equals(current)) return err(Failure.STALE_ORDER);
-        int size = schedule.install().size();
-        if (progress.installed() < 0 || progress.installed() > size || progress.removed() < 0
-                || progress.removed() > size
-                || (progress.permanentComplete() && progress.installed() != size)
-                || (!progress.permanentComplete() && progress.removed() != 0)) return err(Failure.INVALID_PROGRESS);
+        if (!hasValidProgress(progress)) {
+            return err(Failure.INVALID_PROGRESS);
+        }
+        return decide(progress, reader);
+    }
+
+    /** The journal and live executor must accept exactly the same positional cursor. */
+    boolean hasValidProgress(Progress progress) {
+        int size = supportCount();
+        return progress.installed() >= 0 && progress.installed() <= size && progress.removed() >= 0
+                && progress.removed() <= size
+                && (!progress.permanentComplete() || progress.installed() == size)
+                && (progress.permanentComplete() || progress.removed() == 0);
+    }
+
+    /** At least one serial per acknowledged effect; repairs can add more without moving a cursor.
+     * With no installed support there cannot yet have been a repair or any other effect. */
+    static boolean hasValidCheckpointSerial(Progress progress, long serial) {
+        long minimum = (long) progress.installed() + progress.removed() + (progress.permanentComplete() ? 1 : 0);
+        return serial >= minimum && (progress.installed() != 0 || serial == 0);
+    }
+
+    private Result<Decision, Failure> decide(Progress progress, Reader reader) {
+        int size = supportCount();
         if (progress.permanentComplete()) {
             if (progress.removed() == size) return ok(new Decision(Kind.COMPLETE, none()));
             var action = schedule.remove().get(progress.removed());
@@ -128,11 +147,14 @@ public final class ShelterScaffoldOrder {
         }
         for (int i = 0; i < progress.installed(); i++) {
             var action = schedule.install().get(i);
-            switch (requireNonNull(reader.read(action.point()))) {
-                case OWNED -> {}
-                case ABSENT -> { return ok(new Decision(Kind.REPAIR, some(action))); }
-                case FOREIGN, UNKNOWN -> { return err(Failure.UNVERIFIED); }
+            var observation = requireNonNull(reader.read(action.point()));
+            if (observation == Observation.OWNED) {
+                continue;
             }
+            if (observation == Observation.ABSENT) {
+                return ok(new Decision(Kind.REPAIR, some(action)));
+            }
+            return err(Failure.UNVERIFIED);
         }
         if (progress.installed() == size) return ok(new Decision(Kind.BUILD, none()));
         var action = schedule.install().get(progress.installed());
@@ -185,8 +207,16 @@ public final class ShelterScaffoldOrder {
         if (current.serial() < 0 || current.serial() == Long.MAX_VALUE) {
             return err(Failure.INVALID_PROGRESS);
         }
-        return next(current.identity(), current.progress(), reader)
-                .map(decision -> new Prepared(this, current, decision));
+        requireNonNull(current.identity());
+        var progress = requireNonNull(current.progress());
+        requireNonNull(reader);
+        if (!identity.equals(current.identity())) {
+            return err(Failure.STALE_ORDER);
+        }
+        if (!hasValidProgress(progress) || !hasValidCheckpointSerial(progress, current.serial())) {
+            return err(Failure.INVALID_PROGRESS);
+        }
+        return decide(progress, reader).map(decision -> new Prepared(this, current, decision));
     }
 
     /**
@@ -205,28 +235,37 @@ public final class ShelterScaffoldOrder {
         }
         var progress = current.progress();
         var decision = prepared.decision;
-        Progress after;
-        switch (decision.kind()) {
+        return switch (decision.kind()) {
             case INSTALL -> {
-                if (evidence != Confirmation.SUPPORT_PRESENT) return err(Failure.INVALID_CONFIRMATION);
-                after = new Progress(progress.installed() + 1, false, 0);
+                if (evidence != Confirmation.SUPPORT_PRESENT) {
+                    yield err(Failure.INVALID_CONFIRMATION);
+                }
+                yield successor(current, new Progress(progress.installed() + 1, false, 0));
             }
             case REPAIR -> {
-                if (evidence != Confirmation.SUPPORT_PRESENT) return err(Failure.INVALID_CONFIRMATION);
-                after = progress;
+                if (evidence != Confirmation.SUPPORT_PRESENT) {
+                    yield err(Failure.INVALID_CONFIRMATION);
+                }
+                yield successor(current, progress);
             }
             case BUILD -> {
-                if (evidence != Confirmation.PERMANENT_VERIFIED) return err(Failure.INVALID_CONFIRMATION);
-                after = new Progress(progress.installed(), true, 0);
+                if (evidence != Confirmation.PERMANENT_VERIFIED) {
+                    yield err(Failure.INVALID_CONFIRMATION);
+                }
+                yield successor(current, new Progress(progress.installed(), true, 0));
             }
             case REMOVE, ACKNOWLEDGE_ABSENT -> {
-                if (evidence != Confirmation.SUPPORT_ABSENT) return err(Failure.INVALID_CONFIRMATION);
-                after = new Progress(progress.installed(), true, progress.removed() + 1);
+                if (evidence != Confirmation.SUPPORT_ABSENT) {
+                    yield err(Failure.INVALID_CONFIRMATION);
+                }
+                yield successor(current, new Progress(progress.installed(), true, progress.removed() + 1));
             }
-            case COMPLETE -> { return err(Failure.INVALID_CONFIRMATION); }
-            default -> throw new IllegalStateException("Unknown scaffold action");
-        }
-        return ok(new Checkpoint(identity, after, current.serial() + 1));
+            case COMPLETE -> err(Failure.INVALID_CONFIRMATION);
+        };
+    }
+
+    private Result<Checkpoint, Failure> successor(Checkpoint current, Progress progress) {
+        return ok(new Checkpoint(identity, progress, current.serial() + 1));
     }
 
 
