@@ -83,8 +83,8 @@ final class MinecraftCookingWorkOrder {
         }
 
         var nextFuel = fuel.copy();
-        if (!burning && (fuel.isEmpty() || !isFuel.test(fuel))) {
-            if (!fuel.isEmpty() || offeredFuel.isEmpty() || !isFuel.test(offeredFuel)
+        if (!burning && (fuel.isEmpty() || !isFuel.test(fuel.copy()))) {
+            if (!fuel.isEmpty() || offeredFuel.isEmpty() || !isFuel.test(offeredFuel.copy())
                     || !station.canPlaceItem(fuelSlot, offeredFuel)) return null;
             int capacity = Math.min(station.getMaxStackSize(), offeredFuel.getMaxStackSize());
             if (offeredFuel.getCount() > capacity) return null;
