@@ -1269,4 +1269,4 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 
 ## Current quality-gate follow-up
 
-- [x] Add a direct `ShelterSiteClaims` regression for same-dimension overlapping active construction grids and identical coordinates in a different dimension. No production behavior or coverage thresholds changed. CI for PR #4 is pending; verify the new test and the existing full quality gates before merging.
+- [x] Add direct `ShelterSiteClaims` regressions for same-dimension overlapping and disjoint active construction grids, plus identical coordinates in different dimensions. No production behavior or coverage thresholds changed. CI for PR #4 is pending; verify the new test and the existing full quality gates before merging.
