@@ -11,7 +11,9 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.Recipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.item.crafting.SmeltingRecipe;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -29,11 +31,10 @@ final class MinecraftVanillaRecipesTest {
     void genericLookupDelegatesNativeInputToTheProvidedRecipeAccess() {
         var input = new SingleRecipeInput(new ItemStack(Items.OAK_LOG));
         var queried = new AtomicBoolean();
-        var result = MinecraftVanillaRecipes.<SingleRecipeInput, net.minecraft.world.item.crafting.SmeltingRecipe>
-                find(input, candidate -> {
-                    queried.set(candidate == input);
-                    return Optional.empty();
-                });
+        Optional<RecipeHolder<SmeltingRecipe>> result = MinecraftVanillaRecipes.find(input, candidate -> {
+            queried.set(candidate == input);
+            return Optional.empty();
+        });
 
         assertTrue(queried.get());
         assertTrue(result.isEmpty());
@@ -43,7 +44,7 @@ final class MinecraftVanillaRecipesTest {
     void genericLookupRejectsMissingInputsAndResolverWithoutCallingIt() {
         var queried = new AtomicBoolean();
         var resolver = (java.util.function.Function<SingleRecipeInput,
-                Optional<net.minecraft.world.item.crafting.SmeltingRecipe>>) candidate -> {
+                Optional<RecipeHolder<SmeltingRecipe>>>) candidate -> {
                     queried.set(true);
                     return Optional.empty();
                 };
