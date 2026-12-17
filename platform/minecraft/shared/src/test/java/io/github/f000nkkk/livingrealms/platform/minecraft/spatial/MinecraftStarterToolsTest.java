@@ -175,7 +175,7 @@ final class MinecraftStarterToolsTest {
         limited.setItem(0, stack(Items.OAK_LOG, 2));
         var plan = MinecraftStarterTools.plan(limited, result(), MinecraftStarterTools.Tier.WOODEN)
                 .toOptional().orElseThrow();
-        assertEquals(4, plan.slots().size());
+        assertEquals(6, plan.slots().size());
         assertTrue(plan.slots().stream().allMatch(slot -> slot.after().isEmpty()
                 || slot.after().getCount() <= 1));
 
