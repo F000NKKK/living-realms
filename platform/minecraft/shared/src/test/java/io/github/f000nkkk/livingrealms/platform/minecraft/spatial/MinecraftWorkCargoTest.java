@@ -72,6 +72,20 @@ final class MinecraftWorkCargoTest {
     }
 
     @Test
+    void ironIngotsUseTheSameBoundedOrdinaryCargoPolicyAsRawIron() {
+        var rawIron = new ItemStack(Items.RAW_IRON, 2);
+        var ingots = new ItemStack(Items.IRON_INGOT, 3);
+        assertTrue(MinecraftWorkCargo.recoverable(rawIron));
+        assertTrue(MinecraftWorkCargo.recoverable(ingots));
+        assertTrue(MinecraftWorkCargo.room(new SimpleContainer(1), ingots));
+        ingots.setCount(6);
+        assertFalse(MinecraftWorkCargo.recoverable(ingots));
+        ingots.setCount(3);
+        ingots.set(DataComponents.CUSTOM_NAME, Component.literal("personal ingots"));
+        assertFalse(MinecraftWorkCargo.recoverable(ingots));
+    }
+
+    @Test
     void unavailableStorageNeverClaimsCapacity() {
         assertFalse(MinecraftWorkCargo.room(null, new ItemStack(Items.OAK_LOG, 1)));
     }
