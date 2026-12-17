@@ -62,7 +62,7 @@ final class MinecraftStarterTools {
     static Option<Output> vanilla(ServerLevel world, Tier tier) {
         if (tier == Tier.STONE || tier == Tier.IRON) {
             var head = tier == Tier.STONE ? Items.COBBLESTONE : Items.IRON_INGOT;
-                        var result = tier == Tier.STONE ? Items.STONE_PICKAXE : Items.IRON_PICKAXE;
+            var result = tier == Tier.STONE ? Items.STONE_PICKAXE : Items.IRON_PICKAXE;
             var pick = pickaxe(world, result, new ItemStack(head), new ItemStack(Items.STICK));
             return pick.map(value -> new Output(value, ItemStack.EMPTY, ItemStack.EMPTY));
         }
@@ -74,7 +74,7 @@ final class MinecraftStarterTools {
                 CraftingInput.of(1, 2, List.of(plank, plank.copy())), Items.STICK, 4);
         if (stickBatch.isEmpty()) return none();
         var stick = stickBatch.orElseThrow().copyWithCount(1);
-        return pickaxe(world, WOODEN_PICKAXE, Items.WOODEN_PICKAXE, plank, stick).map(pick -> new Output(pick,
+        return pickaxe(world, Items.WOODEN_PICKAXE, plank, stick).map(pick -> new Output(pick,
                 plank.copyWithCount(LOGS * plankBatch.orElseThrow().getCount() - PLANKS_FOR_STICKS - HEAD_ITEMS),
                 stick.copyWithCount(stickBatch.orElseThrow().getCount() - STICKS_FOR_PICKAXE)));
     }
