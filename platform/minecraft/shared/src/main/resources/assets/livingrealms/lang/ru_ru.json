@@ -522,6 +522,7 @@
   "message.livingrealms.realm.settlement_shelter_stage_released": "Строитель больше не закреплён за этой площадкой.",
   "message.livingrealms.realm.settlement_shelter_stage_stale": "Это назначение уже не действует. Откройте вкладку строительства заново.",
   "message.livingrealms.realm.settlement_shelter_stage_started": "Строитель идёт к площадке. Блоки пока не устанавливаются, материалы не расходуются.",
+  "message.livingrealms.realm.settlement_shelter_stage_shortage": "Строитель назначен. Булыжник: нужно %s, в бочке %s, не хватает %s. После утверждения заказ сможет запросить недостающие материалы.",
   "message.livingrealms.realm.settlement_shelter_stock_assigned": "Бочка (%s, %s, %s) назначена складом стройки. Материалы не списаны.",
   "message.livingrealms.realm.settlement_shelter_stock_stale": "Выделение изменилось. Выделите нужную бочку и заново откройте меню.",
   "message.livingrealms.realm.settlement_shelter_stock_unavailable": "Не удалось сохранить назначение склада стройки.",

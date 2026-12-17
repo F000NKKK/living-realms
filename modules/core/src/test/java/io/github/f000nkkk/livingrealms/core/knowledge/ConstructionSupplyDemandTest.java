@@ -42,6 +42,17 @@ final class ConstructionSupplyDemandTest {
     }
 
     @Test
+    void emptyDepotCanDriveTheFirstDeliveryAndPaidPlacementWithoutInflatingDemand() {
+        var initial = quote(20, 0, 0, none());
+        check(initial, 20, 2, 22);
+        var mining = quote(20, 0, 1, some(initial));
+        check(mining, 20, 2, 21);
+        var delivered = quote(20, 1, 0, some(mining));
+        check(delivered, 19, 2, 21);
+        check(quote(19, 0, 0, some(delivered)), 19, 2, 21);
+    }
+
+    @Test
     void growsOnARealLargerShortageAndStopsIssuingWorkOnCompletion() {
         var first = quote(100, 90, 0, none());
         check(quote(100, 79, 11, some(first)), 21, 3, 13);

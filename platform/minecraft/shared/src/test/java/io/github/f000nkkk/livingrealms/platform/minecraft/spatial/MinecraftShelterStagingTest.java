@@ -51,19 +51,25 @@ final class MinecraftShelterStagingTest {
     }
 
     @Test
-    void directBuildRequestIsConsumedOnceOnlyAfterArrival() {
+    void directBuildRequestSurvivesPreAdmissionRefusalAndWaitsForRetry() {
         var task = staging(new ShelterBuildSite.Schedule(List.of(), List.of(), List.of()));
         var otherToken = new UUID(0, 99);
         var requests = new java.util.HashSet<>(List.of(TOKEN, otherToken));
-        assertFalse(task.consumeAutomaticApproval(requests, 29));
+        assertFalse(task.automaticApprovalDue(requests, 29, 0));
         assertTrue(requests.contains(TOKEN));
         var arrived = task.arrived(REFUGE, 30, 55);
-        assertFalse(arrived.consumeAutomaticApproval(requests, 55));
+        assertTrue(arrived.automaticApprovalDue(requests, 30, 0));
         assertTrue(requests.contains(TOKEN));
-        assertTrue(arrived.consumeAutomaticApproval(requests, 54));
-        assertFalse(arrived.consumeAutomaticApproval(requests, 54));
+        assertFalse(arrived.automaticApprovalDue(requests, 39, 40));
+        assertTrue(arrived.automaticApprovalDue(requests, 40, 40));
+        assertTrue(arrived.automaticApprovalDue(requests, 54, 40));
+        assertFalse(arrived.automaticApprovalDue(requests, 55, 40));
+        assertEquals(java.util.Set.of(TOKEN, otherToken), requests);
+        // Only successful host admission removes the exact token.
+        assertTrue(requests.remove(TOKEN));
+        assertFalse(arrived.automaticApprovalDue(requests, 54, 40));
         assertEquals(java.util.Set.of(otherToken), requests);
-        assertFalse(arrived.consumeAutomaticApproval(new java.util.HashSet<>(), 31));
+        assertFalse(arrived.automaticApprovalDue(java.util.Set.of(), 31, 0));
     }
 
     @Test

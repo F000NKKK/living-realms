@@ -385,6 +385,7 @@ public final class MinecraftRealmZones {
     private static final long SHELTER_WAIT_TICKS = 2400;
     private static final long SHELTER_BUILD_TICKS = 6000;
     private static final long SHELTER_BUILD_RETRY_TICKS = 10;
+    private static final long SHELTER_APPROVAL_RETRY_TICKS = 100;
     private final Map<UUID, HeldShelter> stagedShelters = new LinkedHashMap<>();
     private final Set<UUID> automaticShelterApprovals = new HashSet<>();
     private final io.github.f000nkkk.livingrealms.core.settlement.CitizenBedReservations bedReservations =
@@ -2798,9 +2799,11 @@ public final class MinecraftRealmZones {
             } else if (held.phase() == BuilderPhase.UNAPPROVED
                     && !approvalPending(job) && !shelterApprovals.isOccupied()
                     && !settlements.isDirty() && !citizens.isDirty()
-                    && job.consumeAutomaticApproval(automaticShelterApprovals, uiTick)) {
-                // The ordinary approval path still rechecks the exact site, stock and worker.
-                if (privateScaffoldOwner(player)) approveStagedShelter(player, job.settlement(), held);
+                    && job.automaticApprovalDue(automaticShelterApprovals, uiTick, held.retryAt())) {
+                // Retain the explicit request until publication is admitted, not merely attempted.
+                var attempt = held.retry(uiTick + SHELTER_APPROVAL_RETRY_TICKS);
+                stagedShelters.put(job.settlement().id(), attempt);
+                if (privateScaffoldOwner(player)) approveStagedShelter(player, job.settlement(), attempt);
             } else if (held.phase() == BuilderPhase.SAVED && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
                 if (job.firstScaffoldStance().isEmpty()) {
@@ -6414,14 +6417,14 @@ public final class MinecraftRealmZones {
                 atRefuge == null ? player : atRefuge);
         if (route.isErr()) return settlementFeedback(player, "shelter_route_unknown");
         var schedule = route.ok().toOptional().orElseThrow();
-        int supports = schedule.install().size();
         var quote = StarterShelterBlueprint.quote(stock.required(), stock.available());
-        if (quote.missing() != 0) {
-            return settlementFeedback(player, "shelter_readiness_shortage", schedule.permanent().size(), supports,
-                    quote.required(), quote.available(), quote.missing());
-        }
-        return stageShelterBuilder(player, settlement, anchor, refuge, source, plan, site, schedule,
+        // Known shortage is demand, not a reason to prevent an order from creating that demand.
+        int started = stageShelterBuilder(player, settlement, anchor, refuge, source, plan, site, schedule,
                 residents, java.util.Objects.requireNonNull(assignment));
+        if (started == 1 && quote.missing() != 0) {
+            settlementFeedback(player, "shelter_stage_shortage", quote.required(), quote.available(), quote.missing());
+        }
+        return started;
     }
 
     /** Bound worker staging to an actual saved resident and a loaded, verified walking route. */
@@ -6501,15 +6504,11 @@ public final class MinecraftRealmZones {
         if (!(demand instanceof Some<ShelterMaterialRequirements>(var requirements))) {
             return settlementFeedback(player, "shelter_barrel_cost_unknown");
         }
-        var line = inspectStarterStock(player, settlement, job.stock(), requirements);
-        if (!(line instanceof Some<PlacementMaterialAvailability.Line>(var stock))) {
+        // Approval archives geometry and costs; it does not reserve stock or authorize a debit.
+        // An unreadable or unauthorized depot still refuses admission, but a known empty one can
+        // supply an active demand. Each paid placement independently prepares its native debit.
+        if (inspectStarterStock(player, settlement, job.stock(), requirements).isNone()) {
             return settlementFeedback(player, "shelter_barrel_unavailable");
-        }
-        int supports = job.schedule().install().size();
-        var quote = StarterShelterBlueprint.quote(stock.required(), stock.available());
-        if (quote.missing() != 0) {
-            return settlementFeedback(player, "shelter_readiness_shortage", job.schedule().permanent().size(), supports,
-                    quote.required(), quote.available(), quote.missing());
         }
         var budget = activeWorldBudget.reserve(APPROVAL_IO_BUDGET);
         if (!(budget instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
