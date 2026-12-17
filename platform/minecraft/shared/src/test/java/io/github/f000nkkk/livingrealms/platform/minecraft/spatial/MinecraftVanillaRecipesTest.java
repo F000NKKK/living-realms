@@ -71,6 +71,14 @@ final class MinecraftVanillaRecipesTest {
                 new ItemStack(Items.RAW_IRON)).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING, ItemStack.EMPTY).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING, null).isEmpty());
+        var plan = new MinecraftVanillaRecipes.CookingPlan(key, new ItemStack(Items.RAW_IRON),
+                new ItemStack(Items.IRON_INGOT), 200, 0.7f);
+        assertFalse(MinecraftVanillaRecipes.current(null, RecipeType.SMELTING,
+                new ItemStack(Items.RAW_IRON), plan));
+        assertFalse(MinecraftVanillaRecipes.current(null, RecipeType.BLASTING,
+                new ItemStack(Items.RAW_IRON), plan));
+        assertFalse(MinecraftVanillaRecipes.current(null, RecipeType.SMELTING,
+                new ItemStack(Items.RAW_IRON), null));
     }
 
     @Test
