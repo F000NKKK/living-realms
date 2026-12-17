@@ -23,6 +23,8 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: independent builder travel
 
+- [x] Add deterministic ConstructionRetreatFailureTest regressions for constructor clock failure, separate admission/scratch exhaustion, deadline and cancellation, and stationary route witnesses. No production changes or quality gate relaxation. New CI verification pending; full Core coverage and mutation gates remain open.
+
 - [x] Send long flat starter-house work/return candidates to the existing resident route scheduler before searching. A first plan beyond the walk budget or a failed live fallback releases just the candidate; normal stance/exit retry keeps the order. Revalidate each move on the owner thread. Preserve live scaffold routing for short and vertical paths.
 - [x] Reject route capture, retirement and shutdown from a non-owner thread before touching the plan or reading terrain. A rejected call leaves active work and memory unchanged; detached workers still solve their own snapshots.
 - [x] Preserve the original detached-worker failure if two route workers report the same exception object during shutdown; drain their snapshots without self-suppression. Core regression; no change to live route selection.
