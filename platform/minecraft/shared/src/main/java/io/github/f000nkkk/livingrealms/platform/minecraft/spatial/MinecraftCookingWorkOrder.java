@@ -30,13 +30,20 @@ final class MinecraftCookingWorkOrder {
     }
 
     record Plan(MinecraftVanillaRecipes.CookingPlan recipe, int inputSlot, int fuelSlot, int outputSlot,
-            List<Slot> slots) {
+            List<Slot> guards, List<Slot> slots) {
         Plan {
             if (recipe == null || inputSlot < 0 || fuelSlot < 0 || outputSlot < 0
                     || inputSlot == fuelSlot || inputSlot == outputSlot || fuelSlot == outputSlot) {
                 throw new IllegalArgumentException("Invalid cooking work order");
             }
+            guards = List.copyOf(guards);
             slots = List.copyOf(slots);
+            if (guards.size() != 3 || guards.stream().map(Slot::index).distinct().count() != 3
+                    || guards.stream().noneMatch(slot -> slot.index() == inputSlot)
+                    || guards.stream().noneMatch(slot -> slot.index() == fuelSlot)
+                    || guards.stream().noneMatch(slot -> slot.index() == outputSlot)) {
+                throw new IllegalArgumentException("Cooking plan must guard all three distinct slots");
+            }
         }
     }
 
@@ -89,10 +96,12 @@ final class MinecraftCookingWorkOrder {
         int outputLimit = Math.min(station.getMaxStackSize(), expectedOutput.getMaxStackSize());
         if (outputCount > outputLimit) return null;
 
+        var guards = List.of(new Slot(inputSlot, input, input), new Slot(fuelSlot, fuel, fuel),
+                new Slot(outputSlot, output, output));
         var changes = new ArrayList<Slot>(2);
         if (!ItemStack.matches(input, nextInput)) changes.add(new Slot(inputSlot, input, nextInput));
         if (!ItemStack.matches(fuel, nextFuel)) changes.add(new Slot(fuelSlot, fuel, nextFuel));
-        return new Plan(recipe, inputSlot, fuelSlot, outputSlot, changes);
+        return new Plan(recipe, inputSlot, fuelSlot, outputSlot, guards, changes);
     }
 
     /** Recheck recipe identity and every affected slot before publishing the load. */
@@ -106,6 +115,10 @@ final class MinecraftCookingWorkOrder {
         var fresh = plan(station, approved.inputSlot(), approved.fuelSlot(), approved.outputSlot(),
                 approved.recipe(), offeredFuel, burning, isFuel);
         if (!same(approved, fresh)) return false;
+        for (var guard : approved.guards()) {
+            if (guard.index() >= station.getContainerSize()
+                    || !ItemStack.matches(station.getItem(guard.index()), guard.before())) return false;
+        }
         for (var slot : approved.slots()) station.setItem(slot.index(), slot.after());
         if (!approved.slots().isEmpty()) station.setChanged();
         return true;
@@ -118,7 +131,13 @@ final class MinecraftCookingWorkOrder {
                 || left.recipe().cookingTime() != right.recipe().cookingTime()
                 || Float.compare(left.recipe().experience(), right.recipe().experience()) != 0
                 || left.inputSlot() != right.inputSlot() || left.fuelSlot() != right.fuelSlot()
-                || left.outputSlot() != right.outputSlot() || left.slots().size() != right.slots().size()) return false;
+                || left.outputSlot() != right.outputSlot() || left.guards().size() != right.guards().size()
+                || left.slots().size() != right.slots().size()) return false;
+        for (int i = 0; i < left.guards().size(); i++) {
+            var a = left.guards().get(i);
+            var b = right.guards().get(i);
+            if (a.index() != b.index() || !ItemStack.matches(a.before(), b.before())) return false;
+        }
         for (int i = 0; i < left.slots().size(); i++) {
             var a = left.slots().get(i);
             var b = right.slots().get(i);
