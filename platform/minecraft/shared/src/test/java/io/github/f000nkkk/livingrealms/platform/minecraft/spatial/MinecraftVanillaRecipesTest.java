@@ -1,0 +1,92 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.Recipe;
+import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.item.crafting.SingleRecipeInput;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class MinecraftVanillaRecipesTest {
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    @Test
+    void genericLookupDelegatesNativeInputToTheProvidedRecipeAccess() {
+        var input = new SingleRecipeInput(new ItemStack(Items.OAK_LOG));
+        var queried = new AtomicBoolean();
+        var result = MinecraftVanillaRecipes.<SingleRecipeInput, net.minecraft.world.item.crafting.SmeltingRecipe>
+                find(input, candidate -> {
+                    queried.set(candidate == input);
+                    return Optional.empty();
+                });
+
+        assertTrue(queried.get());
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void genericLookupRejectsMissingInputsAndResolverWithoutCallingIt() {
+        var queried = new AtomicBoolean();
+        var resolver = (java.util.function.Function<SingleRecipeInput,
+                Optional<net.minecraft.world.item.crafting.SmeltingRecipe>>) candidate -> {
+                    queried.set(true);
+                    return Optional.empty();
+                };
+
+        assertTrue(MinecraftVanillaRecipes.find((SingleRecipeInput) null, resolver).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.find(new SingleRecipeInput(ItemStack.EMPTY), resolver).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.find(new SingleRecipeInput(new ItemStack(Items.OAK_LOG)), null).isEmpty());
+        assertFalse(queried.get());
+    }
+
+    @Test
+    void worldLookupsFailClosedWithoutAWorldAndDoNotInventRecipes() {
+        var input = new SingleRecipeInput(new ItemStack(Items.RAW_IRON));
+        assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.SMELTING, input).isEmpty());
+
+        ResourceKey<Recipe<?>> key = ResourceKey.create(Registries.RECIPE,
+                Identifier.withDefaultNamespace("minecraft_test_missing"));
+        assertTrue(MinecraftVanillaRecipes.byKey(null, key).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.byKey(null, null).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING,
+                new ItemStack(Items.RAW_IRON)).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING, ItemStack.EMPTY).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING, null).isEmpty());
+    }
+
+    @Test
+    void cookingPlanOwnsDefensiveInputAndOutputSnapshots() {
+        ResourceKey<Recipe<?>> key = ResourceKey.create(Registries.RECIPE,
+                Identifier.withDefaultNamespace("minecraft_test_smelting"));
+        var input = new ItemStack(Items.RAW_IRON);
+        var output = new ItemStack(Items.IRON_INGOT);
+        var plan = new MinecraftVanillaRecipes.CookingPlan(key, input, output, 200, 0.7f);
+
+        input.setCount(4);
+        output.setCount(5);
+        assertEquals(1, plan.input().getCount());
+        assertEquals(1, plan.output().getCount());
+
+        var returned = plan.output();
+        returned.setCount(9);
+        assertEquals(1, plan.output().getCount());
+        assertEquals(200, plan.cookingTime());
+        assertEquals(0.7f, plan.experience());
+        assertEquals(key, plan.recipe());
+    }
+}
