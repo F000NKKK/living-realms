@@ -215,4 +215,117 @@ final class ShelterSectionPlanningTest {
         }
         assertEquals(0, memory.reservedBytes());
     }
+
+    @Test
+    void nestedMaterialCaptureAndReviewCannotReplaceOrReleaseTheSection() throws InterruptedException {
+        var current = scope(0);
+        var memory = new MemoryBudget(5000);
+        var deferred = new AtomicReference<Runnable>();
+        var blueprint = model();
+        try (var planning = new ShelterSectionPlanning(new SingleFlight<>(deferred::set), () -> 0)) {
+            assertEquals(ShelterSectionPlanning.Admission.CAPTURING,
+                    planning.begin(blueprint, current, 1024, memory, id -> {
+                        rejectNested(planning, blueprint, current, memory);
+                        assertEquals(0, memory.reservedBytes());
+                        return COBBLE.equals(id);
+                    }));
+            long retained = memory.reservedBytes();
+            assertTrue(retained > 0);
+            assertEquals(ShelterSectionPlanning.Pulse.CAPTURING, planning.pulse(current, p -> {
+                rejectNested(planning, blueprint, current, memory);
+                assertEquals(retained, memory.reservedBytes());
+                assertNull(deferred.get());
+                return terrain(p);
+            }));
+            assertEquals(ShelterSectionPlanning.Pulse.WORKING,
+                    planning.pulse(current, ShelterSectionPlanningTest::terrain));
+            Thread.startVirtualThread(deferred.get()).join();
+            assertTrue(planning.poll(current, p -> {
+                rejectNested(planning, blueprint, current, memory);
+                assertEquals(retained, memory.reservedBytes());
+                return terrain(p);
+            }).isNone());
+            var answer = planning.poll(current, ShelterSectionPlanningTest::terrain).toOptional().orElseThrow();
+            assertEquals(current, answer.scope());
+            assertEquals(7, answer.plan().ok().toOptional().orElseThrow().order().size());
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    private static void rejectNested(ShelterSectionPlanning planning, MaterializedShelter blueprint,
+            ShelterSectionPlanning.Scope current, MemoryBudget memory) {
+        assertThrows(IllegalStateException.class, planning::invalidate);
+        assertThrows(IllegalStateException.class, planning::close);
+        assertThrows(IllegalStateException.class, () -> planning.begin(blueprint, current, 1024, memory,
+                id -> fail("nested material observation")));
+        assertThrows(IllegalStateException.class, () -> planning.pulse(current, p -> fail("nested capture")));
+        assertThrows(IllegalStateException.class, () -> planning.poll(current, p -> fail("nested review")));
+    }
+
+    @Test
+    void observationFailureReleasesOnlyTheFailedSectionAndAllowsFreshAdmission() throws InterruptedException {
+        var current = scope(0);
+        var memory = new MemoryBudget(5000);
+        var deferred = new AtomicReference<Runnable>();
+        var blueprint = model();
+        var fault = new IllegalStateException("injected observation failure");
+        try (var planning = new ShelterSectionPlanning(new SingleFlight<>(deferred::set), () -> 0)) {
+            assertSame(fault, assertThrows(IllegalStateException.class, () ->
+                    planning.begin(blueprint, current, 1024, memory, id -> { throw fault; })));
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(ShelterSectionPlanning.Admission.CAPTURING,
+                    planning.begin(blueprint, current, 1024, memory, COBBLE::equals));
+            assertSame(fault, assertThrows(IllegalStateException.class,
+                    () -> planning.pulse(current, p -> { throw fault; })));
+            assertNull(deferred.get());
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(ShelterSectionPlanning.Admission.CAPTURING,
+                    planning.begin(blueprint, current, 1024, memory, COBBLE::equals));
+            planning.pulse(current, ShelterSectionPlanningTest::terrain);
+            planning.pulse(current, ShelterSectionPlanningTest::terrain);
+            Thread.startVirtualThread(deferred.get()).join();
+            assertSame(fault, assertThrows(IllegalStateException.class,
+                    () -> planning.poll(current, p -> { throw fault; })));
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(ShelterSectionPlanning.Pulse.IDLE, planning.pulse(current, p -> fail("retired")));
+            assertEquals(ShelterSectionPlanning.Admission.CAPTURING,
+                    planning.begin(blueprint, scope(1), 1024, memory, COBBLE::equals));
+            planning.invalidate();
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
+    void invalidatedWorkerRetainsSnapshotUntilDrainAndNextRevisionCanFinish() throws InterruptedException {
+        var memory = new MemoryBudget(5000);
+        var deferred = new AtomicReference<Runnable>();
+        var current = scope(0);
+        var next = scope(1);
+        var blueprint = model();
+        try (var planning = new ShelterSectionPlanning(new SingleFlight<>(deferred::set), () -> 0)) {
+            assertEquals(ShelterSectionPlanning.Admission.CAPTURING,
+                    planning.begin(blueprint, current, 1024, memory, COBBLE::equals));
+            planning.pulse(current, ShelterSectionPlanningTest::terrain);
+            planning.pulse(current, ShelterSectionPlanningTest::terrain);
+            long retained = memory.reservedBytes();
+            planning.invalidate();
+            assertEquals(retained, memory.reservedBytes());
+            assertEquals(ShelterSectionPlanning.Admission.BUSY,
+                    planning.begin(blueprint, next, 1024, memory, COBBLE::equals));
+            assertTrue(planning.poll(next, p -> fail("invalidated snapshot")).isNone());
+            Thread.startVirtualThread(deferred.get()).join();
+            assertTrue(planning.poll(next, p -> fail("obsolete result")).isNone());
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(ShelterSectionPlanning.Admission.CAPTURING,
+                    planning.begin(blueprint, next, 1024, memory, COBBLE::equals));
+            planning.pulse(next, ShelterSectionPlanningTest::terrain);
+            planning.pulse(next, ShelterSectionPlanningTest::terrain);
+            Thread.startVirtualThread(deferred.get()).join();
+            assertTrue(planning.poll(next, ShelterSectionPlanningTest::terrain).isNone());
+            var answer = planning.poll(next, ShelterSectionPlanningTest::terrain).toOptional().orElseThrow();
+            assertEquals(next, answer.scope());
+            assertTrue(answer.plan().isOk());
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
 }
