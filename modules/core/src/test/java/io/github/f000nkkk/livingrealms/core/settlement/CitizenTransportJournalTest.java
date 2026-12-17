@@ -516,4 +516,79 @@ final class CitizenTransportJournalTest {
         assertEquals(changedIdentity, CitizenTransportJournal.inspectCompletion(path, chosen, 5023).evidenceIdentity());
         assertArrayEquals(changed, CitizenTransportJournal.loadForReview(path, chosen));
     }
+
+    @Test
+    void publicationRejectsChangedExpectedBytesAtLastDurabilityBarrier() throws IOException {
+        var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var path = root.resolve("changed-expected");
+        byte[] expected = {1, 2, 3};
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var failure = assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(
+                path, chosen, expected, directory -> {
+                    if (calls.incrementAndGet() == 3) expected[0] = 9;
+                    return DirectorySync.Outcome.FORCED;
+                }));
+        assertEquals(3, calls.get());
+        assertEquals("Transport publication evidence differs", failure.getMessage());
+        assertArrayEquals(new byte[]{1, 2, 3}, CitizenTransportJournal.loadForReview(path, chosen));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(path, chosen, expected,
+                directory -> fail("retained records must prevent replay")));
+    }
+
+    @Test
+    void malformedAdmissionHeaderIsRejectedWithoutChangingEvidence() throws IOException {
+        var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var path = root.resolve("malformed-admission");
+        CitizenTransportJournal.sealForPublication(path, chosen, new byte[]{1, 2},
+                directory -> DirectorySync.Outcome.FORCED);
+        var admission = CitizenTransportJournal.admissionPath(path);
+        byte[] original = Files.readAllBytes(admission);
+        // Two integers, then four UUIDs, then the UTF length and first identifier byte.
+        int identifier = 2 * Integer.BYTES + 8 * Long.BYTES + Short.BYTES;
+        for (int offset : new int[]{0, Integer.BYTES, identifier}) {
+            byte[] malformed = original.clone();
+            malformed[offset] = offset == identifier ? (byte) '!' : (byte) 0x7f;
+            Files.write(admission, malformed);
+            assertThrows(IOException.class, () -> CitizenTransportJournal.inspectAdmission(
+                    path, chosen.order().id(), chosen.transfer()));
+            assertArrayEquals(malformed, Files.readAllBytes(admission));
+        }
+        // The serialized priority is a UTF enum name, not arbitrary metadata.
+        byte[] priority = chosen.order().priority().name().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        int offset = java.util.HexFormat.of().formatHex(original)
+                .indexOf(java.util.HexFormat.of().formatHex(priority));
+        assertTrue(offset >= 0 && offset % 2 == 0);
+        byte[] invalidPriority = original.clone();
+        invalidPriority[offset / 2] = (byte) '!';
+        Files.write(admission, invalidPriority);
+        var failure = assertThrows(IOException.class, () -> CitizenTransportJournal.inspectAdmission(
+                path, chosen.order().id(), chosen.transfer()));
+        assertInstanceOf(IllegalArgumentException.class, failure.getCause());
+        assertArrayEquals(invalidPriority, Files.readAllBytes(admission));
+        Files.write(admission, original);
+        assertEquals(chosen, CitizenTransportJournal.inspectAdmission(path, chosen.order().id(), chosen.transfer()));
+        assertArrayEquals(new byte[]{1, 2}, CitizenTransportJournal.loadForReview(path, chosen));
+    }
+
+    @Test
+    void boundedReaderRejectsInvalidLengthsBeforeReturningPayload() throws IOException {
+        var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var path = root.resolve("invalid-length");
+        byte[] payload = {4, 8, 15, 16};
+        CitizenTransportJournal.seal(path, chosen, payload, directory -> DirectorySync.Outcome.FORCED);
+        byte[] original = Files.readAllBytes(path);
+        int lengthOffset = original.length - 32 - payload.length - Integer.BYTES;
+        byte[] shortRecord = java.util.Arrays.copyOf(original, original.length - payload.length);
+        Files.write(path, shortRecord);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.load(path, chosen));
+        for (int length : new int[]{-1, 0, CitizenTransportJournal.MAX_EVIDENCE_BYTES + 1, payload.length - 1}) {
+            byte[] malformed = original.clone();
+            java.nio.ByteBuffer.wrap(malformed).putInt(lengthOffset, length);
+            Files.write(path, malformed);
+            assertThrows(IOException.class, () -> CitizenTransportJournal.load(path, chosen));
+            assertArrayEquals(malformed, Files.readAllBytes(path));
+        }
+        Files.write(path, original);
+        assertArrayEquals(payload, CitizenTransportJournal.load(path, chosen));
+    }
 }
