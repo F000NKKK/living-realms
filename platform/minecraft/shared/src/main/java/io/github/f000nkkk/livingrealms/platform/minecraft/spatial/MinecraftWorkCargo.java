@@ -18,7 +18,7 @@ public final class MinecraftWorkCargo {
     }
 
     public static boolean recoverable(ItemStack stack) {
-        return food(stack) || (!stack.isEmpty() && stack.getCount() <= 5
+        return food(stack) || (!stack.isEmpty() && stack.getCount() <= stack.getMaxStackSize()
                 && stack.getComponentsPatch().isEmpty());
     }
 
