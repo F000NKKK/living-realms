@@ -89,7 +89,7 @@ final class MinecraftStarterCraft {
 
     static Optional<ItemStack> vanilla(ServerLevel world, Identifier recipe, CraftingInput input,
             Item output, int count) {
-        return world.recipeAccess().byKey(ResourceKey.create(Registries.RECIPE, recipe))
+        return MinecraftVanillaRecipes.byKey(world, ResourceKey.create(Registries.RECIPE, recipe))
                 .filter(holder -> holder.value() instanceof CraftingRecipe)
                 .map(holder -> (CraftingRecipe) holder.value())
                 .filter(crafting -> crafting.matches(input, world))
