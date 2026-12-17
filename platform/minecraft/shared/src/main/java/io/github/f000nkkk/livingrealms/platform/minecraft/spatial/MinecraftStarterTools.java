@@ -6,7 +6,6 @@ import java.util.List;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.BarrelInventoryInvoker;
 import net.minecraft.core.NonNullList;
-import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
@@ -20,11 +19,6 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Starter pickaxe orders use one vanilla recipe each, with a wooden-material preparation step. */
 final class MinecraftStarterTools {
-    private static final Identifier PLANKS = Identifier.withDefaultNamespace("oak_planks");
-    private static final Identifier STICKS = Identifier.withDefaultNamespace("stick");
-    private static final Identifier WOODEN_PICKAXE = Identifier.withDefaultNamespace("wooden_pickaxe");
-    private static final Identifier STONE_PICKAXE = Identifier.withDefaultNamespace("stone_pickaxe");
-    private static final Identifier IRON_PICKAXE = Identifier.withDefaultNamespace("iron_pickaxe");
     private static final int PLANKS_FOR_STICKS = 2;
     private static final int HEAD_ITEMS = 3;
     private static final int STICKS_FOR_PICKAXE = 2;
@@ -68,16 +62,15 @@ final class MinecraftStarterTools {
     static Option<Output> vanilla(ServerLevel world, Tier tier) {
         if (tier == Tier.STONE || tier == Tier.IRON) {
             var head = tier == Tier.STONE ? Items.COBBLESTONE : Items.IRON_INGOT;
-            var recipe = tier == Tier.STONE ? STONE_PICKAXE : IRON_PICKAXE;
-            var result = tier == Tier.STONE ? Items.STONE_PICKAXE : Items.IRON_PICKAXE;
-            var pick = pickaxe(world, recipe, result, new ItemStack(head), new ItemStack(Items.STICK));
+                        var result = tier == Tier.STONE ? Items.STONE_PICKAXE : Items.IRON_PICKAXE;
+            var pick = pickaxe(world, result, new ItemStack(head), new ItemStack(Items.STICK));
             return pick.map(value -> new Output(value, ItemStack.EMPTY, ItemStack.EMPTY));
         }
-        var plankBatch = MinecraftStarterCraft.vanilla(world, PLANKS,
+        var plankBatch = MinecraftStarterCraft.vanilla(world,
                 CraftingInput.of(1, 1, List.of(new ItemStack(Items.OAK_LOG))), Items.OAK_PLANKS, 4);
         if (plankBatch.isEmpty()) return none();
         var plank = plankBatch.orElseThrow().copyWithCount(1);
-        var stickBatch = MinecraftStarterCraft.vanilla(world, STICKS,
+        var stickBatch = MinecraftStarterCraft.vanilla(world,
                 CraftingInput.of(1, 2, List.of(plank, plank.copy())), Items.STICK, 4);
         if (stickBatch.isEmpty()) return none();
         var stick = stickBatch.orElseThrow().copyWithCount(1);
@@ -86,10 +79,10 @@ final class MinecraftStarterTools {
                 stick.copyWithCount(stickBatch.orElseThrow().getCount() - STICKS_FOR_PICKAXE)));
     }
 
-    private static Option<ItemStack> pickaxe(ServerLevel world, Identifier recipe, Item result,
+    private static Option<ItemStack> pickaxe(ServerLevel world, Item result,
             ItemStack head, ItemStack stick) {
         var empty = ItemStack.EMPTY;
-        var pick = MinecraftStarterCraft.vanilla(world, recipe,
+        var pick = MinecraftStarterCraft.vanilla(world,
                 CraftingInput.of(3, 3,
                         List.of(head, head.copy(), head.copy(), empty, stick, empty, empty, stick.copy(), empty)),
                 result, 1);
