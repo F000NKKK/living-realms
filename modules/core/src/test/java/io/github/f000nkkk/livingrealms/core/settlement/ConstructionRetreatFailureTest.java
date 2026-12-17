@@ -88,4 +88,80 @@ final class ConstructionRetreatFailureTest {
         }
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void invalidGeometryNeverReservesMemory() {
+        var clock = new AtomicLong();
+        var budget = new MemoryBudget(4096);
+        assertTrue(ConstructionRetreatSnapshot.start(AREA, START, GOAL, 0, budget,
+                clock::get).toOptional().isEmpty());
+        assertTrue(ConstructionRetreatSnapshot.start(AREA, new BlockPoint(-1, 1, 0), GOAL, 1,
+                budget, clock::get).toOptional().isEmpty());
+        assertTrue(ConstructionRetreatSnapshot.start(AREA, START, new BlockPoint(3, 1, 0), 1,
+                budget, clock::get).toOptional().isEmpty());
+        assertTrue(ConstructionRetreatSnapshot.start(AREA, START, new BlockPoint(2, 2, 0), 1,
+                budget, clock::get).toOptional().isEmpty());
+        assertTrue(ConstructionRetreatSnapshot.start(AREA, new BlockPoint(0, 0, 0),
+                new BlockPoint(2, 0, 0), 1, budget, clock::get).toOptional().isEmpty());
+        assertTrue(ConstructionRetreatSnapshot.start(AREA, new BlockPoint(0, 2, 0),
+                new BlockPoint(2, 2, 0), 1, budget, clock::get).toOptional().isEmpty());
+        assertTrue(ConstructionRetreatSnapshot.startWalk(AREA, new CitizenRouteTask(START, GOAL, 1),
+                budget, clock::get).toOptional().isEmpty());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void rejectedEndpointStaysTerminalForRepeatedCapture() {
+        var budget = new MemoryBudget(4096);
+        try (var snapshot = ConstructionRetreatSnapshot.start(AREA, START, GOAL, 1, budget,
+                () -> 0L).toOptional().orElseThrow()) {
+            assertTrue(snapshot.capture(point -> !point.equals(GOAL)));
+            assertFalse(snapshot.hasWalkableEndpoints());
+            assertTrue(snapshot.capture(point -> { fail("terminal capture reread terrain"); return true; }));
+            assertEquals(List.of(), snapshot.solve());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void expiryAtWorkerBoundariesDoesNotPublishWitnessOrRetainScratch() {
+        assertExpiryDuringSolve(START, 2);
+        assertExpiryDuringSolve(GOAL, 2);
+        assertExpiryDuringSolve(GOAL, 4);
+    }
+
+    private static void assertExpiryDuringSolve(BlockPoint goal, long expireOnRead) {
+        var reads = new AtomicLong();
+        var threshold = new AtomicLong(Long.MAX_VALUE);
+        var budget = new MemoryBudget(4096);
+        try (var snapshot = ConstructionRetreatSnapshot.start(AREA, START, goal, 1, budget,
+                () -> reads.incrementAndGet() >= threshold.get() ? 5_000_000_000L : 0L)
+                .toOptional().orElseThrow()) {
+            assertTrue(snapshot.capture(point -> true));
+            long admission = budget.reservedBytes();
+            threshold.set(reads.get() + expireOnRead);
+            assertEquals(List.of(), snapshot.solve());
+            assertTrue(snapshot.expired());
+            assertEquals(admission, budget.reservedBytes());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void exhaustedSearchDoesNotTraversePastWalkBudget() {
+        var area = new Cuboid(new BlockPoint(-3, 0, -3), new BlockPoint(5, 2, 3));
+        var corridor = List.of(START, new BlockPoint(-1, 1, 0), new BlockPoint(-1, 1, 1),
+                new BlockPoint(-1, 1, 2), new BlockPoint(0, 1, 2), new BlockPoint(1, 1, 2),
+                new BlockPoint(2, 1, 2), new BlockPoint(3, 1, 2), new BlockPoint(3, 1, 1), GOAL);
+        var budget = new MemoryBudget(8192);
+        try (var snapshot = ConstructionRetreatSnapshot.startWalk(area,
+                new CitizenRouteTask(START, GOAL, 8), budget, () -> 0L).toOptional().orElseThrow()) {
+            assertTrue(snapshot.capture(corridor::contains));
+            assertTrue(snapshot.hasWalkableEndpoints());
+            long admission = budget.reservedBytes();
+            assertEquals(List.of(), snapshot.solve());
+            assertEquals(admission, budget.reservedBytes());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
 }

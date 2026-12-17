@@ -23,6 +23,8 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: independent builder travel
 
+- [x] Follow CI 50052431661 exact missed retreat branches: test invalid geometry, terminal endpoint refusal, worker deadline at stationary/search/witness boundaries, and a disconnected eight-step corridor. Previous retreat line violation is gone; branch coverage and full Core gates remain pending. No thresholds changed.
+
 - [x] Add deterministic ConstructionRetreatFailureTest regressions for constructor clock failure, separate admission/scratch exhaustion, deadline and cancellation, and stationary route witnesses. No production changes or quality gate relaxation. New CI verification pending; full Core coverage and mutation gates remain open.
 
 - [x] Send long flat starter-house work/return candidates to the existing resident route scheduler before searching. A first plan beyond the walk budget or a failed live fallback releases just the candidate; normal stance/exit retry keeps the order. Revalidate each move on the owner thread. Preserve live scaffold routing for short and vertical paths.
