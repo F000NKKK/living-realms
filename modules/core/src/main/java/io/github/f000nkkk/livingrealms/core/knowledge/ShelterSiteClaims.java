@@ -44,6 +44,16 @@ public final class ShelterSiteClaims {
 
     private final Thread owner = Thread.currentThread();
     private final Lease[] active = new Lease[CAPACITY];
+    // Bounded immutable catalog selected by the host during cold recovery.
+    private final List<ShelterWorkReservations.CompletedFootprint> completed;
+
+    public ShelterSiteClaims() {
+        this(List.of());
+    }
+
+    private ShelterSiteClaims(List<ShelterWorkReservations.CompletedFootprint> completed) {
+        this.completed = completed;
+    }
 
     private void checkOwner() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Foreign construction claim owner");
@@ -52,8 +62,9 @@ public final class ShelterSiteClaims {
     /**
      * Reserve the exact bounded grid used by the planner. A caller must not
      * shrink that grid after planning. No terrain reads or callbacks during
-     * admission. The host excludes external/completed structures and protects
-     * routes outside the grid separately.
+     * admission. Recovered completed footprints remain excluded. The host
+     * excludes other external/completed structures and protects routes outside
+     * the grid separately.
      */
     public Result<Lease, Failure> reserve(ShelterPlacementJournal.SavedPlan approved,
             Cuboid site, BlockPoint refuge, ShelterBuildSite.Schedule schedule) {
@@ -83,6 +94,13 @@ public final class ShelterSiteClaims {
             return err(Failure.INVALID_SCHEDULE);
         }
 
+        for (var building : completed) {
+            if (building.order().equals(approved.order())
+                    || (building.dimension().equals(approved.dimension())
+                    && building.bounds().intersects(site))) {
+                return err(Failure.COMPLETED_CONFLICT);
+            }
+        }
         int free = -1;
         for (int i = 0; i < active.length; i++) {
             var claim = active[i];
@@ -134,7 +152,8 @@ public final class ShelterSiteClaims {
      * if permanent work or scaffold cleanup is already complete. The host
      * authenticates all inputs, supplies the complete relevant completed
      * footprint catalog and excludes external mutation throughout recovery.
-     * This restores exclusion only, never permission to resume native writes.
+     * The supplied completed footprints remain excluded on later admissions;
+     * this restores exclusion only, never permission to resume native writes.
      */
     public static Result<Restored, Failure> recover(List<ShelterScaffoldOrder.Identity> expected,
             List<RecoverySite> records, List<ShelterWorkReservations.CompletedFootprint> completed) {
@@ -178,7 +197,7 @@ public final class ShelterSiteClaims {
         }
 
         // Provisional domain cannot escape if even the last admission fails.
-        var domain = new ShelterSiteClaims();
+        var domain = new ShelterSiteClaims(protectedSites);
         var leases = new ArrayList<Lease>(input.size());
         for (var entry : input) {
             var result = domain.reserve(entry.approved(), entry.site(), entry.refuge(), entry.schedule());

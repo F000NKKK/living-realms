@@ -992,4 +992,60 @@ final class ShelterScaffoldOrderTest {
         assertTrue(claims.release(lease, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF).isOk());
     }
 
+
+    @Test
+    void recoveredCompletedCatalogProtectsLaterSiteAdmissionsAndIsDetachedFromCaller() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var otherWorld = new NamespacedId("minecraft", "the_nether");
+        // The completed structure touches only the outer grid, not the blueprint.
+        var edge = new Cuboid(SITE.min(), SITE.min());
+        assertFalse(edge.intersects(approved.requirements().plan().bounds()));
+        var completed = new ShelterWorkReservations.CompletedFootprint(new UUID(40, 1), WORLD, edge);
+        var catalog = new ArrayList<>(List.of(completed));
+        var domain = ShelterSiteClaims.recover(List.of(), List.of(), catalog)
+                .ok().toOptional().orElseThrow().domain();
+        catalog.clear();
+        assertEquals(ShelterSiteClaims.Failure.COMPLETED_CONFLICT,
+                domain.reserve(approved, SITE, REFUGE, schedule).err().toOptional().orElseThrow());
+        var reused = new ShelterPlacementJournal.SavedPlan(completed.order(), approved.settlement(),
+                approved.worker(), approved.approval(), otherWorld, approved.requirements());
+        assertEquals(ShelterSiteClaims.Failure.COMPLETED_CONFLICT,
+                domain.reserve(reused, SITE, REFUGE, schedule).err().toOptional().orElseThrow());
+
+        var independent = new ShelterPlacementJournal.SavedPlan(approved.order(), approved.settlement(),
+                approved.worker(), approved.approval(), otherWorld, approved.requirements());
+        var lease = domain.reserve(independent, SITE, REFUGE, schedule).ok().toOptional().orElseThrow();
+        assertTrue(domain.owns(lease, otherWorld, REFUGE));
+        assertTrue(domain.release(lease, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF).isOk());
+        assertEquals(ShelterSiteClaims.Failure.COMPLETED_CONFLICT,
+                domain.reserve(approved, SITE, REFUGE, schedule).err().toOptional().orElseThrow());
+    }
+
+    @Test
+    void completedFootprintDoesNotConsumeWorkerOrActiveSiteCapacityAfterRestore() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var distant = new Cuboid(new BlockPoint(50, 64, 50), new BlockPoint(54, 68, 54));
+        var catalog = new ArrayList<ShelterWorkReservations.CompletedFootprint>();
+        for (int i = 0; i < ShelterSiteClaims.CAPACITY; i++) {
+            catalog.add(new ShelterWorkReservations.CompletedFootprint(new UUID(50, i),
+                    new NamespacedId("livingrealms", "completed_" + i), distant));
+        }
+        var domain = ShelterSiteClaims.recover(List.of(), List.of(), catalog)
+                .ok().toOptional().orElseThrow().domain();
+        var leases = new ArrayList<ShelterSiteClaims.Lease>();
+        for (int i = 0; i < ShelterSiteClaims.CAPACITY; i++) {
+            var next = new ShelterPlacementJournal.SavedPlan(new UUID(60, i), approved.settlement(),
+                    new UUID(70, i), approved.approval(),
+                    new NamespacedId("livingrealms", "active_" + i), approved.requirements());
+            leases.add(domain.reserve(next, SITE, REFUGE, schedule).ok().toOptional().orElseThrow());
+        }
+        assertEquals(ShelterSiteClaims.Failure.CAPACITY,
+                domain.reserve(approved, SITE, REFUGE, schedule).err().toOptional().orElseThrow());
+        for (var lease : leases) {
+            assertTrue(domain.release(lease, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF).isOk());
+        }
+        assertTrue(domain.reserve(approved, SITE, REFUGE, schedule).isOk());
+    }
 }
