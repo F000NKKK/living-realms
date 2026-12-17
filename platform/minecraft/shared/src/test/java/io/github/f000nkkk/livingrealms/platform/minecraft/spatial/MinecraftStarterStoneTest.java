@@ -96,6 +96,22 @@ final class MinecraftStarterStoneTest {
     }
 
     @Test
+    void miningReservationUsesTheSharedExactStockCapacityPolicy() {
+        var restricted = new SimpleContainer(1) {
+            @Override
+            public boolean canPlaceItem(int slot, ItemStack stack) {
+                return false;
+            }
+        };
+        assertFalse(MinecraftStarterStone.room(restricted, Items.COBBLESTONE));
+        assertTrue(MinecraftStarterStone.room(new SimpleContainer(1), Items.COBBLESTONE));
+
+        var full = new SimpleContainer(stack(Items.COBBLESTONE));
+        assertFalse(MinecraftStarterStone.room(full, Items.COBBLESTONE));
+        assertTrue(MinecraftStarterStone.room(full, Items.COAL));
+    }
+
+    @Test
     void timberCargoAcceptsOnlyAnOrdinaryBoundedBatch() {
         var logs = stack(Items.OAK_LOG);
         logs.setCount(4);
