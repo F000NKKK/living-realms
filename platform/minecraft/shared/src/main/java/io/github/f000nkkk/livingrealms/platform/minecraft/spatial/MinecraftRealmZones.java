@@ -635,6 +635,7 @@ public final class MinecraftRealmZones {
         final StarterBuildStall.ReturnRoute exit = new StarterBuildStall.ReturnRoute();
         final StarterBuildStall.PlacementApproach workApproach = new StarterBuildStall.PlacementApproach();
         final StarterBuildStall.RepairApproach repairApproach = new StarterBuildStall.RepairApproach();
+        final StarterBuildStall.RepairApproach pendingApproach = new StarterBuildStall.RepairApproach();
         boolean walking;
         boolean repairTravel;
         boolean repairOnReturn;
@@ -673,6 +674,10 @@ public final class MinecraftRealmZones {
         BuildRequest(UUID job, int ordinal, BlockPoint stance, ShelterWorkReservations.PendingStep step,
                 java.util.Optional<ShelterPlacementIntent> intent, List<BlockPoint> retreatWitness) {
             this(job, ordinal, stance, step, intent, retreatWitness, java.util.Optional.empty());
+        }
+
+        BuildRequest atVerifiedApproach(BlockPoint current, List<BlockPoint> witness) {
+            return new BuildRequest(job, ordinal, current, step, intent, List.copyOf(witness), superseded);
         }
 
         BuildRequest observeInsteadOfDebit(List<BlockPoint> witness) {
@@ -7809,10 +7814,6 @@ public final class MinecraftRealmZones {
                 .findFirst().flatMap(row -> row.rest().toOptional()).map(CitizenPosition.Rest::point).orElse(null);
         if (current == null || !workerAtShelterPoint(held, current)) return;
         if (restoreStarterSupports(held, current)) return;
-        if (!current.equals(request.stance())) {
-            routeStarterRepair(held, run, current, request.stance());
-            return;
-        }
         if (!buildPrefixStillPlaced(held, run)) {
             recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
             return;
@@ -7822,17 +7823,37 @@ public final class MinecraftRealmZones {
         var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
                 step::equals, job.stock()::equals, some(citizenProjectionAdapter(player, settlement, job.marker())));
         if (waitForStarterStorage(held, run, probe, step)) return;
-        var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), job.worker(), request.stance(),
+        var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), job.worker(), current,
                 ConstructionRetreatSnapshot.MAX_RADIUS);
-        avoidBuilderOwner(occupied, player, request.stance());
+        avoidBuilderOwner(occupied, player, current);
         var room = activeWorldBudget.child(SHELTER_PREVIEW_BUDGET);
         var witness = request.retreatWitness();
-        if (run.editReported) {
+        if (!current.equals(request.stance())) {
+            // The stance and retreat witness are not part of the durable debit.
+            // Rebind only a READY attempt and only after proving the new escape.
+            var fresh = run.writeGate.alternateWitness(current, point ->
+                    !occupied.contains(point) && probe.canWorkFrom(point, step.cell().point(), job.worker(), settlement.id()),
+                    point -> probe.scaffoldRetreat(job.worker(), settlement.id(), point, step.cell().point(),
+                            new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true), run.claims));
+            if (fresh.isEmpty()) {
+                routePendingStarterApproach(held, run, request, current, occupied, probe);
+                return;
+            }
+            request = request.atVerifiedApproach(current, fresh);
+            run.pending = request;
+            witness = fresh;
+        } else if (run.editReported) {
             // Only after a refusal, try a different corridor. apply() always
             // performs the final native check, so do not scan the same path twice.
             var alternative = probe.scaffoldRetreat(job.worker(), settlement.id(), request.stance(), step.cell().point(),
                     new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true), run.claims);
             if (!alternative.isEmpty()) witness = alternative;
+            else if (!probe.canWorkFrom(current, step.cell().point(), job.worker(), settlement.id())
+                    || !probe.canRetreat(job.worker(), settlement.id(), current, step.cell().point(),
+                            new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true, witness))) {
+                routePendingStarterApproach(held, run, request, current, occupied, probe);
+                return;
+            }
         }
         var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true, witness);
         var existing = probe.inspectPrefixCell(settlement.dimension(), step.cell());
@@ -7892,8 +7913,20 @@ public final class MinecraftRealmZones {
         }
     }
 
+    /** Rotate through a bounded set of stances without replacing the paid intent. */
+    private void routePendingStarterApproach(HeldShelter held, StarterBuild run, BuildRequest request,
+            BlockPoint current, java.util.Set<BlockPoint> occupied, MinecraftShelterPlacementProbe probe) {
+        if (!run.writeGate.ready()) return;
+        var job = held.job();
+        var target = request.step().step().cell().point();
+        var next = run.pendingApproach.next(target, request.stance(), current, point ->
+                !occupied.contains(point) && probe.canWorkFrom(point, target, job.worker(), job.settlement().id()));
+        if (next != null) routeStarterRepair(held, run, current, next);
+    }
+
     private void completeStarterBuildStep(HeldShelter held, StarterBuild run, List<BlockPoint> witness) {
         run.pending = null;
+        run.pendingApproach.repaired();
         run.workApproach.placed();
         run.ordinal++;
         run.editReported = false;

@@ -32,6 +32,17 @@ final class StarterBuildStall {
 
         void confirmed() { move(Phase.SAVING, Phase.READY); }
 
+        /**
+         * A changed stance is only a detached navigation hint. The same
+         * journal remains held, and the native write must revalidate it.
+         */
+        List<BlockPoint> alternateWitness(BlockPoint current, Predicate<BlockPoint> usable,
+                java.util.function.Function<BlockPoint, List<BlockPoint>> retreat) {
+            if (!ready() || !usable.test(current)) return List.of();
+            var witness = List.copyOf(retreat.apply(current));
+            return witness.isEmpty() || !current.equals(witness.getFirst()) ? List.of() : witness;
+        }
+
         void enter() { move(Phase.READY, Phase.APPLYING); }
 
         void outcome(NativeOutcome outcome) {

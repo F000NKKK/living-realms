@@ -208,4 +208,34 @@ class StarterBuildStallTest {
         assertEquals(rejoin, route.destination(new BlockPoint(1, 64, 2), refuge));
         assertEquals(refuge, route.destination(rejoin, refuge));
     }
+
+    @Test
+    void journaledPlacementCanChangeStandOnlyWithFreshRetreatBeforeMutation() {
+        var gate = new StarterBuildStall.WriteGate();
+        var current = new BlockPoint(3, 91, 5);
+        var old = new BlockPoint(4, 92, 4);
+        var refuge = new BlockPoint(3, 91, 6);
+        gate.saving();
+        assertTrue(gate.alternateWitness(current, point -> { throw new AssertionError(); },
+                point -> { throw new AssertionError(); }).isEmpty());
+        gate.confirmed();
+        assertTrue(gate.alternateWitness(current, point -> false,
+                point -> { throw new AssertionError(); }).isEmpty());
+        assertTrue(gate.alternateWitness(current, point -> true, point -> List.of()).isEmpty());
+        assertTrue(gate.alternateWitness(current, point -> true, point -> List.of(old, refuge)).isEmpty());
+        var corridor = new java.util.ArrayList<>(List.of(current, refuge));
+        var verified = gate.alternateWitness(current, current::equals, point -> corridor);
+        corridor.clear();
+        assertEquals(List.of(current, refuge), verified);
+        assertTrue(gate.ready());
+        gate.enter();
+        assertTrue(gate.alternateWitness(current, point -> { throw new AssertionError(); },
+                point -> { throw new AssertionError(); }).isEmpty());
+        gate.outcome(NativeOutcome.NO_EFFECT);
+        assertEquals(verified, gate.alternateWitness(current, current::equals, point -> verified));
+        gate.enter();
+        gate.outcome(NativeOutcome.UNCERTAIN);
+        assertTrue(gate.alternateWitness(current, point -> { throw new AssertionError(); },
+                point -> { throw new AssertionError(); }).isEmpty());
+    }
 }
