@@ -1275,3 +1275,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 ## Repository workflow
 
 - Push implementation, regression tests and the matching `TODO.md` update directly to the default branch (`master`). Do not create pull requests for routine development. Run the existing CI after each direct push and fix failures without weakening quality gates.
+
+- [x] Add native `MinecraftWorkCargo.room` regression coverage for partial matching stacks, full or mismatched storage, empty slots, unsupported items, modified stacks and unavailable storage. Directly committed to `master`; CI verification pending.
