@@ -42,6 +42,7 @@ public final class ShelterPlacementSession {
     private final ShelterWorkReservations work;
     private Active active;
     private boolean stopping;
+    private boolean aborting;
 
     public ShelterPlacementSession(ShelterWorkReservations work) {
         this.work = requireNonNull(work);
@@ -151,7 +152,7 @@ public final class ShelterPlacementSession {
         if (active == null) {
             return ok(none());
         }
-        return observe(stopping ? active.io().stopTick() : active.io().tick());
+        return observe(stopping || aborting ? active.io().stopTick() : active.io().tick());
     }
 
     public Result<ShelterConstructionOrder.Progress, ShelterWorkReservations.Failure> advance(
@@ -177,6 +178,21 @@ public final class ShelterPlacementSession {
             return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
         }
         return active.dispatch().checkpoint();
+    }
+
+    /**
+     * Retire only the current unmutated attempt, not the construction order
+     * or this session. The owner must drive tick until durable release.
+     * An already issued intent write is drained before journal removal.
+     */
+    public Result<Boolean, ShelterWorkReservations.Failure> requestAbortBeforeWrite() {
+        checkOwner();
+        if (stopping) return err(ShelterWorkReservations.Admission.BUSY);
+        if (active == null) return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
+        return active.dispatch().requestAbortBeforeWrite().map(phase -> {
+            aborting = true;
+            return true;
+        });
     }
 
     /** Sticky stop; a reentrant native callback may not start shutdown. */
@@ -209,6 +225,7 @@ public final class ShelterPlacementSession {
         return result.inspect(phase -> {
             if (phase.isSomeAnd(value -> value == ShelterPlacementProtocol.Phase.RELEASED)) {
                 active = null;
+                aborting = false;
             }
         });
     }

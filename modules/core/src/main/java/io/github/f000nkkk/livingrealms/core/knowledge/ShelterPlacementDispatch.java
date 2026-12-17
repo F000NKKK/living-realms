@@ -122,6 +122,20 @@ public final class ShelterPlacementDispatch {
         return work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.UNCERTAIN);
     }
 
+    /** Stop only an attempt for which no native mutation has started. */
+    Result<ShelterPlacementProtocol.Phase, ShelterWorkReservations.Failure> requestAbortBeforeWrite() {
+        return work.journalPhase(hold).andThen(phase -> switch (phase) {
+            case JOURNAL_PENDING, READY -> {
+                stopping = true;
+                yield ok(phase);
+            }
+            case QUARANTINED -> err(new ShelterWorkReservations.JournalRejected(
+                    ShelterPlacementProtocol.Failure.QUARANTINED));
+            default -> err(new ShelterWorkReservations.JournalRejected(
+                    ShelterPlacementProtocol.Failure.INVALID_PHASE));
+        });
+    }
+
     /** Sticky owner-side stop admission. Existing persistence must still be reconciled. */
     Result<ShelterPlacementProtocol.Phase, ShelterWorkReservations.Failure> beginStop() {
         return work.journalPhase(hold).inspect(phase -> stopping = true);

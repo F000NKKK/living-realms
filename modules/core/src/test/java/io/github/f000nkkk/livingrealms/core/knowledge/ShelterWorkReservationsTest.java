@@ -2273,4 +2273,93 @@ final class ShelterWorkReservationsTest {
         }
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void abortingUnmutatedAttemptDrainsJournalAndAllowsSameOrderToResume() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        for (boolean ready : List.of(false, true)) {
+            try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+                var standing = req.plan().cellAt(0).point();
+                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req,
+                        item -> some(192)).isOk());
+                var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+                var intent = journalIntent(step);
+                var session = new ShelterPlacementSession(work);
+                var requests = new java.util.concurrent.ConcurrentLinkedQueue<ShelterPlacementDispatch.Request>();
+                ShelterPlacementIo.Writer writer = request -> {
+                    requests.add(request);
+                    return ShelterPlacementDispatch.Persistence.DURABLE;
+                };
+                assertTrue(session.requestAbortBeforeWrite().isErrAnd(
+                        ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+                assertTrue(session.begin(step, intent, intent.dimension(), id(11), APPROVAL, standing, writer).isOk());
+                if (ready) {
+                    assertEquals(ShelterPlacementProtocol.Phase.READY, nextPlacementPhase(session));
+                }
+                assertTrue(session.requestAbortBeforeWrite().isOk());
+                assertTrue(session.advance(id(11), APPROVAL, standing, (i, s) -> fail("aborted write"))
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                assertTrue(session.begin(step, intent, intent.dimension(), id(11), APPROVAL, standing, writer)
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                if (!ready) assertEquals(ShelterPlacementProtocol.Phase.READY, nextPlacementPhase(session));
+                assertEquals(ShelterPlacementProtocol.Phase.CLEAR_PENDING, nextPlacementPhase(session));
+                assertEquals(ShelterPlacementProtocol.Phase.RELEASED, nextPlacementPhase(session));
+                assertFalse(session.stopped());
+                assertEquals(List.of(new ShelterPlacementDispatch.SaveIntent(intent),
+                        new ShelterPlacementDispatch.RemoveIntent(intent)), List.copyOf(requests));
+                assertEquals(192, work.reserved(ITEM));
+                assertEquals(0, work.progress(id(1)).toOptional().orElseThrow().verifiedCells());
+                assertTrue(session.begin(step, intent, intent.dimension(), id(11), APPROVAL, standing, writer).isOk());
+                assertEquals(ShelterPlacementProtocol.Phase.READY, nextPlacementPhase(session));
+                assertTrue(session.advance(id(11), APPROVAL, standing, (i, s) -> {
+                    assertTrue(session.requestAbortBeforeWrite().isErrAnd(
+                            ShelterWorkReservations.Admission.BUSY::equals));
+                    return ShelterWorkReservations.NativeOutcome.APPLIED;
+                }).isOk());
+                assertTrue(session.requestAbortBeforeWrite().isErrAnd(error -> error.equals(
+                        new ShelterWorkReservations.JournalRejected(ShelterPlacementProtocol.Failure.INVALID_PHASE))));
+                assertEquals(ShelterPlacementProtocol.Phase.CLEAR_PENDING, nextPlacementPhase(session));
+                assertEquals(ShelterPlacementProtocol.Phase.RELEASED, nextPlacementPhase(session));
+                assertEquals(190, work.reserved(ITEM));
+                assertEquals(1, work.progress(id(1)).toOptional().orElseThrow().verifiedCells());
+                assertEquals(5, requests.size());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void abortingAttemptWithUncertainPersistenceNeverReleasesItsHold() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var standing = req.plan().cellAt(0).point();
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req,
+                    item -> some(192)).isOk());
+            var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(step);
+            var session = new ShelterPlacementSession(work);
+            assertTrue(session.begin(step, intent, intent.dimension(), id(11), APPROVAL, standing,
+                    request -> ShelterPlacementDispatch.Persistence.UNCERTAIN).isOk());
+            assertTrue(session.requestAbortBeforeWrite().isOk());
+            assertEquals(ShelterPlacementProtocol.Phase.QUARANTINED, nextPlacementPhase(session));
+            assertTrue(session.requestAbortBeforeWrite().isErrAnd(error -> error.equals(
+                    new ShelterWorkReservations.JournalRejected(ShelterPlacementProtocol.Failure.QUARANTINED))));
+            assertEquals(192, work.reserved(ITEM));
+            assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+            assertFalse(session.stopped());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    private static ShelterPlacementProtocol.Phase nextPlacementPhase(ShelterPlacementSession session) {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        do {
+            var phase = session.tick().ok().toOptional().orElseThrow();
+            if (phase.isSome()) return phase.toOptional().orElseThrow();
+            Thread.yield();
+        } while (System.nanoTime() < deadline);
+        return fail("Placement acknowledgement timed out");
+    }
 }

@@ -30,6 +30,8 @@ Detached placement recovery inspection validates the pending intent and complete
 
 The blocking placement persistence adapter revalidates the exact pending intent and prior receipt after a foreign checkpoint proof, before publishing a new receipt. Every successful durability barrier also requires readback of the expected record pair (including proven pending absence after removal). Replacement or loss signals uncertainty without further writes or compensation. The host still owns exclusive paths and must independently establish native durability; readback is not a filesystem transaction or a replay permit.
 
+The owner-side placement session can retire an unmutated attempt independently of shutdown or construction cancellation. A pre-write abort closes native admission, drains any pending intent save and drives durable journal removal before reopening the session. The logical cursor and material reservation stay unchanged, permitting a freshly authorized attempt of the same cell. Abort is refused after mutation begins or when durability is uncertain. Native scheduling must still invoke this path when authority, reach or the selected route changes.
+
 ## Engineering intelligence
 
 An engineering sample records components, relative geometry, connections, input/output ports, configuration, energy and measured throughput. Reusable modules can be composed into factories. The engineering solver validates power, direction, clearance, inputs, outputs, throughput and configuration, while the architecture generator handles exterior and layout. Commissioning verifies actual machine behavior. Unsupported mod operations or unknown configurations require manual intervention or an adapter; never invent their semantics.
