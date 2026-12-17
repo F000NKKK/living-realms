@@ -623,7 +623,7 @@ public final class MinecraftRealmZones {
         final java.util.Optional<MinecraftStarterApproval.ConfirmedScaffold> scaffold;
         final List<RealmScaffoldClaim.Installation> claims;
         final int count;
-        final long expires;
+        long expires;
         final StarterBuildStall stall = new StarterBuildStall();
         int ordinal;
         long retryAt;
@@ -644,6 +644,11 @@ public final class MinecraftRealmZones {
         boolean editReported;
         boolean storageReported;
         boolean materialReported;
+
+        /** Keep an accepted order alive while its authorized quarry still owes materials. */
+        void renewForSupply(long now) {
+            expires = Math.max(expires, now + SHELTER_BUILD_TICKS);
+        }
 
         void releaseRetreatScan() {
             if (retreatSnapshot != null) {
@@ -7100,6 +7105,7 @@ public final class MinecraftRealmZones {
             return;
         }
         refreshStarterSupply(held, run, true);
+        if (run.supply.isSomeAnd(plan -> plan.dispatch() > 0)) run.renewForSupply(uiTick);
         if (!run.supplyStockObserved || !run.supply.isSomeAnd(plan -> plan.dispatch() > 0) || run.ordinal >= run.count) return;
         dispatchSupplyStone(held, run.quarry);
     }
@@ -7274,6 +7280,8 @@ public final class MinecraftRealmZones {
     private void tickStarterBuild(HeldShelter held) {
         var run = build;
         refreshStarterSupply(held, run, false);
+        if (run.quarry != null && currentSupplyQuarry(held.job(), run.quarry)
+                && run.supply.isSomeAnd(plan -> plan.dispatch() > 0)) run.renewForSupply(uiTick);
         boolean returning = run.ordinal == run.count;
         var job = held.job();
         var player = held.player();
@@ -7951,6 +7959,7 @@ public final class MinecraftRealmZones {
         run.pendingApproach.repaired();
         run.workApproach.placed();
         run.ordinal++;
+        run.renewForSupply(uiTick);
         run.editReported = false;
         run.storageReported = false;
         run.materialReported = false;
