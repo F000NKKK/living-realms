@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Optional;
 import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.BarrelInventoryInvoker;
 import net.minecraft.core.NonNullList;
-import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
@@ -15,7 +14,6 @@ import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 
 /** A single approved bread recipe with real ingredient and output custody. */
 final class MinecraftStarterBread {
-    private static final Identifier RECIPE = Identifier.withDefaultNamespace("bread");
     record Slot(int index, ItemStack before, ItemStack after) {}
     record Plan(List<Slot> slots) {
         Plan { slots = List.copyOf(slots); }
@@ -25,7 +23,7 @@ final class MinecraftStarterBread {
 
     static Optional<ItemStack> vanilla(ServerLevel world) {
         var wheat = new ItemStack(Items.WHEAT);
-        return MinecraftStarterCraft.vanilla(world, RECIPE,
+        return MinecraftStarterCraft.vanilla(world,
                 CraftingInput.of(3, 1, List.of(wheat, wheat.copy(), wheat.copy())), Items.BREAD, 1);
     }
 
