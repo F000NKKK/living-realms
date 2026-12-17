@@ -18,14 +18,8 @@ public final class MinecraftWorkCargo {
     }
 
     public static boolean recoverable(ItemStack stack) {
-        return food(stack)
-                || (!stack.isEmpty() && stack.getCount() <= 5 && stack.getComponentsPatch().isEmpty()
-                    && (stack.is(net.minecraft.world.item.Items.OAK_LOG)
-                        || stack.is(net.minecraft.world.item.Items.COBBLESTONE)
-                        || stack.is(net.minecraft.world.item.Items.COAL)
-                        || stack.is(net.minecraft.world.item.Items.RAW_IRON)
-                        || stack.is(net.minecraft.world.item.Items.IRON_INGOT)))
-                || ordinary(stack, net.minecraft.world.item.Items.OAK_SAPLING, 1);
+        return food(stack) || (!stack.isEmpty() && stack.getCount() <= 5
+                && stack.getComponentsPatch().isEmpty());
     }
 
     /** Exact single-slot pickup, shared by jobs that carry ordinary persisted resources.
