@@ -37,7 +37,10 @@ final class MinecraftWorkCargoTest {
         var stock = new SimpleContainer(1);
 
         assertTrue(MinecraftWorkCargo.room(stock, new ItemStack(Items.OAK_LOG, 5)));
-        assertFalse(MinecraftWorkCargo.room(stock, new ItemStack(Items.STONE, 1)));
+        assertTrue(MinecraftWorkCargo.room(stock, new ItemStack(Items.STONE, 1)));
+        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.DIAMOND, 5)));
+        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.COPPER_INGOT, 3)));
+        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.DIAMOND, 6)));
         assertFalse(MinecraftWorkCargo.room(stock, ItemStack.EMPTY));
 
         var named = new ItemStack(Items.OAK_LOG, 1);
@@ -83,6 +86,18 @@ final class MinecraftWorkCargoTest {
         ingots.setCount(3);
         ingots.set(DataComponents.CUSTOM_NAME, Component.literal("personal ingots"));
         assertFalse(MinecraftWorkCargo.recoverable(ingots));
+    }
+
+    @Test
+    void ordinaryRecipeProductsAreRecoverableButCustomOrOversizedStacksAreNot() {
+        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.GOLD_INGOT, 2)));
+        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.DIAMOND, 1)));
+
+        var named = new ItemStack(Items.IRON_INGOT, 1);
+        named.set(DataComponents.CUSTOM_NAME, Component.literal("bound output"));
+        assertFalse(MinecraftWorkCargo.recoverable(named));
+        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.IRON_INGOT, 6)));
+        assertFalse(MinecraftWorkCargo.recoverable(ItemStack.EMPTY));
     }
 
     @Test
