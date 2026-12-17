@@ -1,12 +1,14 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.zip.CRC32C;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -515,13 +517,163 @@ final class ShelterScaffoldOrderTest {
                 new Checkpoint(id, new Progress(2, true, 1), 3),
                 new Checkpoint(id, new Progress(0, false, 0), 1),
                 new Checkpoint(id, new Progress(0, false, 0), -1),
-                new Checkpoint(stale, new Progress(0, false, 0), 0))) {
+                new Checkpoint(stale, new Progress(0, false, 0), 0),
+                new Checkpoint(id, null, 0))) {
             var saved = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, checkpoint);
             assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffold(path, approved, SITE, saved));
             assertFalse(Files.exists(path));
         }
+        var invalidSchedule = new ShelterBuildSite.Schedule(List.of(), schedule.permanent(), List.of());
+        var empty = new ShelterPlacementJournal.SavedScaffold(REFUGE, invalidSchedule,
+                new Checkpoint(id, new Progress(0, false, 0), 0));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffold(path, approved, SITE, empty));
+        assertFalse(Files.exists(path));
     }
 
+
+    @Test
+    void malformedScaffoldCountsAndCompletionFlagCannotBecomeSelectedWork(@TempDir Path directory)
+            throws IOException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var checkpoint = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
+        var saved = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, checkpoint);
+        var path = directory.resolve("checkpoint.lrsc");
+        String identity = ShelterPlacementJournal.saveScaffold(path, approved, SITE, saved);
+        byte[] intact = Files.readAllBytes(path);
+        // Published LRSC layout: magic/version, plan SHA-256, three points,
+        // support count and pairs of points, permanent count and placements.
+        int pointBytes = 3 * Integer.BYTES;
+        int installCount = 2 * Integer.BYTES + 32 + 3 * pointBytes;
+        int permanentCount = installCount + Integer.BYTES + schedule.install().size() * 2 * pointBytes;
+        int removeCount = permanentCount + Integer.BYTES
+                + schedule.permanent().size() * (Integer.BYTES + pointBytes);
+        for (int offset : new int[]{installCount, removeCount}) {
+            for (int count : new int[]{0, ShelterBuildSite.MAX_TEMPORARY_SUPPORTS + 1}) {
+                byte[] malformed = intact.clone();
+                ByteBuffer.wrap(malformed).putInt(offset, count);
+                writeWithValidChecksum(path, malformed);
+                assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(
+                        path, approved, SITE, identity));
+                assertArrayEquals(malformed, Files.readAllBytes(path));
+            }
+        }
+        for (int count : new int[]{0, Integer.MAX_VALUE}) {
+            byte[] malformed = intact.clone();
+            ByteBuffer.wrap(malformed).putInt(permanentCount, count);
+            writeWithValidChecksum(path, malformed);
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(path, approved, SITE, identity));
+        }
+        byte[] invalidFlag = intact.clone();
+        int completionOffset = intact.length - Integer.BYTES - Long.BYTES - Integer.BYTES - Byte.BYTES;
+        invalidFlag[completionOffset] = 2;
+        writeWithValidChecksum(path, invalidFlag);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(path, approved, SITE, identity));
+        Files.write(path, intact);
+        assertEquals(saved, ShelterPlacementJournal.loadScaffold(path, approved, SITE, identity));
+        var changedMinimum = new Cuboid(new BlockPoint(5, 63, 6), SITE.max());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(
+                path, approved, changedMinimum, identity));
+    }
+
+    private static void writeWithValidChecksum(Path path, byte[] bytes) throws IOException {
+        int length = bytes.length - Integer.BYTES;
+        var crc = new CRC32C();
+        crc.update(bytes, 0, length);
+        ByteBuffer.wrap(bytes).putInt(length, (int) crc.getValue());
+        Files.write(path, bytes);
+    }
+
+    @Test
+    void retainedInstallRequiresExactPendingFileAndSelectedSchedule(@TempDir Path directory)
+            throws IOException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var before = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
+        var prepared = order.prepare(before, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var checkpoint = directory.resolve("selected.lrsc");
+        String selected = ShelterPlacementJournal.saveScaffold(checkpoint, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, before));
+        var pending = directory.resolve("pending.lrsf");
+        var token = new UUID(9, 7);
+        String identity = ShelterPlacementJournal.saveScaffoldInstall(pending, approved, SITE,
+                selected, order, before, prepared, token);
+        var permit = ShelterPlacementJournal.loadScaffoldInstall(pending, checkpoint, approved, SITE,
+                selected, identity, order, before, prepared, token);
+        ShelterPlacementJournal.verifyScaffoldInstall(pending, checkpoint, approved, SITE, selected, permit);
+        byte[] original = Files.readAllBytes(pending);
+        var another = directory.resolve("other.lrsf");
+        ShelterPlacementJournal.saveScaffoldInstall(another, approved, SITE, selected,
+                order, before, prepared, new UUID(9, 8));
+        byte[] replacement = Files.readAllBytes(another);
+        Files.write(pending, replacement);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyScaffoldInstall(
+                pending, checkpoint, approved, SITE, selected, permit));
+        assertArrayEquals(replacement, Files.readAllBytes(pending));
+        Files.write(pending, original);
+
+        var swapped = new ShelterBuildSite.Schedule(List.of(B, A), schedule.permanent(), List.of(A, B));
+        var otherCheckpoint = directory.resolve("other.lrsc");
+        String otherIdentity = ShelterPlacementJournal.saveScaffold(otherCheckpoint, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(REFUGE, swapped, before));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyScaffoldInstall(
+                pending, otherCheckpoint, approved, SITE, otherIdentity, permit));
+        var otherRefuge = new BlockPoint(7, 65, 9);
+        var refugeCheckpoint = directory.resolve("refuge.lrsc");
+        String refugeId = ShelterPlacementJournal.saveScaffold(refugeCheckpoint, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(otherRefuge, schedule, before));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyScaffoldInstall(
+                pending, refugeCheckpoint, approved, SITE, refugeId, permit));
+
+        var after = permit.expectedSuccessor();
+        var successor = directory.resolve("successor.lrsc");
+        String successorId = ShelterPlacementJournal.saveScaffold(successor, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, after));
+        var badSuccessor = directory.resolve("other-successor.lrsc");
+        String badSuccessorId = ShelterPlacementJournal.saveScaffold(badSuccessor, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(REFUGE, swapped, after));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifiedScaffoldSuccessor(
+                badSuccessor, approved, SITE, permit, badSuccessorId));
+        var alternateRefuge = directory.resolve("refuge-successor.lrsc");
+        String alternateRefugeId = ShelterPlacementJournal.saveScaffold(alternateRefuge, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(otherRefuge, schedule, after));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifiedScaffoldSuccessor(
+                alternateRefuge, approved, SITE, permit, alternateRefugeId));
+        var receiptFile = directory.resolve("receipt.lrsr");
+        var receipt = ShelterPlacementJournal.saveScaffoldReceipt(receiptFile, successor, approved, SITE,
+                permit, successorId);
+        byte[] intactReceipt = Files.readAllBytes(receiptFile);
+        byte[] wrongSuccessor = intactReceipt.clone();
+        // Change just the successor hash; the install hash and checksum remain valid.
+        wrongSuccessor[2 * Integer.BYTES + 32] ^= 1;
+        writeWithValidChecksum(receiptFile, wrongSuccessor);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldReceipt(
+                receiptFile, successor, approved, SITE, permit, successorId));
+        assertArrayEquals(wrongSuccessor, Files.readAllBytes(receiptFile));
+        Files.write(receiptFile, intactReceipt);
+        assertEquals(receipt, ShelterPlacementJournal.loadScaffoldReceipt(
+                receiptFile, successor, approved, SITE, permit, successorId));
+        ShelterPlacementJournal.verifyScaffoldInstall(pending, checkpoint, approved, SITE, selected, permit);
+    }
+
+    @Test
+    void scaffoldBuildProposalCannotBePersistedAsInstallPermit(@TempDir Path directory) throws IOException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var before = new Checkpoint(order.identity(), new Progress(2, false, 0), 2);
+        var build = order.prepare(before, p -> Observation.OWNED).ok().toOptional().orElseThrow();
+        assertEquals(Kind.BUILD, build.decision().kind());
+        var checkpoint = directory.resolve("checkpoint.lrsc");
+        String selected = ShelterPlacementJournal.saveScaffold(checkpoint, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, before));
+        var pending = directory.resolve("pending.lrsf");
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(
+                pending, approved, SITE, selected, order, before, build, new UUID(9, 7)));
+        assertFalse(Files.exists(pending));
+    }
 
     @Test
     void excludesCompetingSitesUntilVerifiedHandoffEvenAcrossOrdinaryAndScaffoldOrders() {

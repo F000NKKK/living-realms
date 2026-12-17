@@ -1345,16 +1345,14 @@ public final class ShelterPlacementJournal {
     private static byte[] observedPlacementPayload(SavedPlan approved, String scheduleIdentity, int ordinal, int index)
             throws IOException {
         var plan = approved.requirements().plan();
-        if (ordinal < 0 || ordinal >= plan.cellCount() || index < 0 || index >= plan.cellCount()
-                || plan.cellAt(index).block().isNone() || scheduleIdentity.length() != 2 * SHA_256_BYTES) {
+        // Selected ordinals enumerate only structural placements, not clearance cells
+        // in the canonical geometry. The host still authenticates the exact schedule.
+        int paid = plan.blockCounts().stream().mapToInt(MaterializedShelter.BlockCount::count).sum();
+        if (ordinal < 0 || ordinal >= paid || index < 0 || index >= plan.cellCount()
+                || plan.cellAt(index).block().isNone() || !scheduleIdentity.matches("[0-9a-f]{64}")) {
             throw new IOException("Invalid observed shelter placement");
         }
-        byte[] digest;
-        try {
-            digest = HexFormat.of().parseHex(scheduleIdentity);
-        } catch (IllegalArgumentException notHex) {
-            throw new IOException("Invalid observed shelter schedule identity", notHex);
-        }
+        byte[] digest = HexFormat.of().parseHex(scheduleIdentity);
         var encoded = new ByteArrayOutputStream(2 * SHA_256_BYTES + 2 * Integer.BYTES);
         try (var data = new DataOutputStream(encoded)) {
             data.write(fingerprintPlan(approved));

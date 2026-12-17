@@ -397,14 +397,63 @@ final class ShelterSavedScheduleTest {
         altered[altered.length - 1] ^= 1;
         Files.write(path, altered);
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadSchedule(path, archive, selected));
-        altered = intact.clone();
-        ByteBuffer.wrap(altered).putInt(8 + 32 + 12, 1_000_000);
-        var crc = new CRC32C();
-        crc.update(altered, 0, altered.length - Integer.BYTES);
-        ByteBuffer.wrap(altered).putInt(altered.length - Integer.BYTES, (int) crc.getValue());
-        Files.write(path, altered);
-        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadSchedule(path, archive, selected));
+        for (int count : new int[]{0, -1, 1_000_000}) {
+            altered = intact.clone();
+            ByteBuffer.wrap(altered).putInt(8 + 32 + 12, count);
+            var crc = new CRC32C();
+            crc.update(altered, 0, altered.length - Integer.BYTES);
+            ByteBuffer.wrap(altered).putInt(altered.length - Integer.BYTES, (int) crc.getValue());
+            Files.write(path, altered);
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.loadSchedule(path, archive, selected));
+        }
         Files.write(path, new byte[ShelterPlacementJournal.MAX_SCHEDULE_BYTES + 1]);
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadSchedule(path, archive, selected));
+    }
+
+    @Test
+    void observedPlacementAcceptsOnlyRealSelectedOrdinalsAndCanonicalIdentity() throws IOException {
+        var archive = approval(7, 1);
+        var schedule = plan(archive);
+        String identity = ShelterPlacementJournal.saveSchedule(temp.resolve("selected.lrsq"), archive, schedule);
+        int paid = schedule.placements().size();
+        int last = schedule.placements().getLast().cellIndex();
+        var materialized = archive.requirements().plan();
+        assertTrue(paid < materialized.cellCount());
+        int unpaid = java.util.stream.IntStream.range(0, materialized.cellCount())
+                .filter(index -> materialized.cellAt(index).block().isNone()).findFirst().orElseThrow();
+
+        var invalid = temp.resolve("invalid.lr");
+        for (int ordinal : new int[]{-1, paid, materialized.cellCount()}) {
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.saveObservedPlacement(
+                    invalid, archive, identity, ordinal, last));
+        }
+        for (int index : new int[]{-1, materialized.cellCount(), unpaid}) {
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.saveObservedPlacement(
+                    invalid, archive, identity, 0, index));
+        }
+        for (String invalidIdentity : List.of("0".repeat(63), "g".repeat(64), "A".repeat(64))) {
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.saveObservedPlacement(
+                    invalid, archive, invalidIdentity, paid - 1, last));
+        }
+        assertFalse(Files.exists(invalid));
+
+        var observed = temp.resolve("observed.lr");
+        ShelterPlacementJournal.saveObservedPlacement(observed, archive, identity, paid - 1, last);
+        ShelterPlacementJournal.verifyObservedPlacement(observed, archive, identity, paid - 1, last);
+        byte[] original = Files.readAllBytes(observed);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyObservedPlacement(
+                observed, archive, identity, paid, last));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyObservedPlacement(
+                observed, archive, identity, paid - 2, last));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyObservedPlacement(
+                observed, archive, identity, paid - 1, schedule.placements().getFirst().cellIndex()));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyObservedPlacement(
+                observed, approval(8, 1), identity, paid - 1, last));
+        String otherIdentity = (identity.charAt(0) == '0' ? "1" : "0") + identity.substring(1);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyObservedPlacement(
+                observed, archive, otherIdentity, paid - 1, last));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveObservedPlacement(
+                observed, archive, identity, paid - 1, last));
+        assertArrayEquals(original, Files.readAllBytes(observed));
     }
 }

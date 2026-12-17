@@ -23,6 +23,8 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: independent builder travel
 
+- [x] Restrict zero-debit observed shelter records to actual paid-placement ordinals and canonical lowercase SHA-256 schedule identities, rather than accepting clearance-volume ordinals or noncanonical identifiers. Keep independent owner authentication, exclusive publication and no replay unchanged. Add four regression tests for observation identity and bounds, CRC-valid malformed scaffold counts/flag, retained install and exact successor/receipt substitution, and refusal to convert a build proposal into an install permit. Expand invalid schedule/checkpoint fixtures. CI 50053216946 reported missed ShelterPlacementJournal paths; new CI verification pending, full quality gates and in-game recovery remain open. No quality gate relaxation.
+
 - [x] Make terminal endpoint rejection precede full-capture/deadline checks in the detached retreat solver; preserve all three guards and refuse worker scratch on blocked or incomplete terrain. Add deterministic partial-capture and blocked-endpoint regressions. CI 50053216946 reported one remaining branch in ConstructionRetreatSnapshot; new verification pending. No quality gate relaxation.
 
 - [x] Add transport journal regressions for changed expected publication bytes, malformed admission headers and invalid record lengths. Targets exact missed paths in CI 50053216946; all seven other jobs passed there, retreat snapshot has one remaining missed branch. New CI verification pending, full gates remain open. No production changes or quality gate relaxation.
