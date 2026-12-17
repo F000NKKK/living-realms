@@ -45,14 +45,9 @@ final class MinecraftStarterStone {
                 .map(pick -> new Order(target, drop, pick));
     }
 
-    private static boolean room(Container stock, Item drop) {
-        if (stock == null) return false;
-        for (int i = 0; i < stock.getContainerSize(); i++) {
-            var stack = stock.getItem(i);
-            if (stack.isEmpty() || (stack.is(drop) && stack.getComponentsPatch().isEmpty()
-                    && stack.getCount() < stack.getMaxStackSize())) return true;
-        }
-        return false;
+    static boolean room(Container stock, Item drop) {
+        return stock != null && drop != null
+                && MinecraftWorkCargo.room(stock, new ItemStack(drop, 1));
     }
 
     static boolean current(Container box, Order order) {
