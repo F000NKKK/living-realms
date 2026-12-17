@@ -146,4 +146,40 @@ final class StarterFarmTest {
         assertTrue(StarterFarm.registeredHarvestOffers(FIELD, TERRITORY, p -> StarterFarm.Cell.UNKNOWN).isEmpty());
         assertTrue(StarterFarm.registeredHarvestOffers(FIELD, TERRITORY, p -> StarterFarm.Cell.INVALID).isEmpty());
     }
+
+    @Test
+    void fieldAndWorkStancesCannotCrossAnyTerritoryEdge() {
+        var territory = new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(3, 80, 3));
+        var exact = new Cuboid(new BlockPoint(0, 64, 0), new BlockPoint(3, 64, 3));
+        assertTrue(StarterFarm.eligible(exact, territory));
+        assertTrue(StarterFarm.collectionOffers(exact, territory, p -> StarterFarm.Cell.MATURE).isEmpty());
+
+        for (var field : java.util.List.of(
+                new Cuboid(new BlockPoint(-1, 64, 0), new BlockPoint(0, 64, 1)),
+                new Cuboid(new BlockPoint(2, 64, 0), new BlockPoint(4, 64, 1)),
+                new Cuboid(new BlockPoint(0, 64, -1), new BlockPoint(1, 64, 0)),
+                new Cuboid(new BlockPoint(0, 64, 2), new BlockPoint(1, 64, 4)))) {
+            assertFalse(StarterFarm.eligible(field, territory));
+            assertTrue(StarterFarm.collectionOffers(field, territory, p -> {
+                fail("unauthorized field read");
+                return StarterFarm.Cell.MATURE;
+            }).isEmpty());
+        }
+
+        var corner = new Cuboid(new BlockPoint(0, 64, 0), new BlockPoint(1, 64, 1));
+        var work = StarterFarm.collectionOffers(corner, territory, p -> StarterFarm.Cell.MATURE);
+        assertEquals(4, work.size());
+        assertTrue(work.stream().allMatch(w -> territory.contains(w.stance()) && !corner.contains(w.stance())));
+    }
+
+    @Test
+    void registeredFruitCanBeCollectedWithoutSeedingOrOrdinaryMaturity() {
+        var fruit = FIELD.min();
+        var offers = StarterFarm.registeredHarvestOffers(FIELD, TERRITORY,
+                p -> p.equals(fruit) ? StarterFarm.Cell.FRUIT : StarterFarm.Cell.EMPTY);
+        assertEquals(2, offers.size());
+        assertTrue(offers.stream().allMatch(w -> w.crop().equals(fruit)));
+        assertTrue(StarterFarm.registeredHarvestOffers(FIELD, TERRITORY,
+                p -> StarterFarm.Cell.GROWING).isEmpty());
+    }
 }

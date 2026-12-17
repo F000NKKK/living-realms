@@ -177,4 +177,67 @@ final class CitizenTransportMotionTest {
             assertFalse(table.covers(WORLD, FROM));
         }
     }
+
+    @Test
+    void terrainAndScaffoldStepsAreRejectedBeforeNativeAdmission() {
+        var table = new CitizenMotionReservations();
+        var driver = new Driver() {
+            @Override public boolean valid(CitizenStepMotion motion, int tick) {
+                fail("unsupported transport geometry reached native admission");
+                return true;
+            }
+        };
+        var rest = new CitizenPosition.Rest(FROM, 0);
+        var terrain = CitizenStepMotion.onTerrain(rest, new CitizenPosition.Rest(TO, 512))
+                .ok().toOptional().orElseThrow();
+        var scaffold = CitizenStepMotion.onScaffold(rest,
+                new CitizenPosition.Rest(new BlockPoint(0, 65, 0), 0)).ok().toOptional().orElseThrow();
+        assertTrue(CitizenTransportMotion.begin(table, WORKER, WORLD, terrain, driver).isEmpty());
+        assertTrue(CitizenTransportMotion.begin(table, WORKER, WORLD, scaffold, driver).isEmpty());
+        assertFalse(table.covers(WORLD, FROM));
+    }
+
+    @Test
+    void failedInterruptionAfterAuthorityLossIsNotRetriedInsideCatch() {
+        var table = new CitizenMotionReservations();
+        var failure = new IllegalStateException("safe restoration unavailable");
+        var driver = new Driver() {
+            @Override public void interrupted(CitizenStepMotion motion) {
+                super.interrupted(motion);
+                throw failure;
+            }
+        };
+        try (var step = begin(table, driver)) {
+            driver.valid = false;
+            assertSame(failure, assertThrows(IllegalStateException.class, step::advance));
+            assertEquals(CitizenTransportMotion.Status.INTERRUPTED, step.status());
+            assertEquals(1, driver.interruptions);
+            assertEquals(0, driver.commits);
+            assertFalse(table.covers(WORLD, FROM));
+        }
+    }
+
+    @Test
+    void foreignThreadCannotAdvanceInspectOrCloseOwnerMotion() throws Exception {
+        var table = new CitizenMotionReservations();
+        var driver = new Driver();
+        try (var step = begin(table, driver)) {
+            var task = new java.util.concurrent.FutureTask<Void>(() -> {
+                assertThrows(IllegalStateException.class, step::advance);
+                assertThrows(IllegalStateException.class, step::status);
+                assertThrows(IllegalStateException.class, step::close);
+                return null;
+            });
+            var thread = new Thread(task, "foreign-motion-test");
+            thread.setDaemon(true);
+            thread.start();
+            task.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(CitizenTransportMotion.Status.MOVING, step.status());
+            assertEquals(0, driver.interruptions);
+            assertEquals(0, driver.samples);
+            assertTrue(table.covers(WORLD, FROM));
+        }
+        assertEquals(1, driver.interruptions);
+        assertFalse(table.covers(WORLD, FROM));
+    }
 }
