@@ -1281,3 +1281,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Make work-cargo capacity prediction respect each destination slot's `canPlaceItem` policy and the container's actual stack limit; compare full item/components identity before counting partial-stack room. Added regressions for rejecting slots and reduced-capacity containers. Direct commits `7d36483` and `982c174`; CI verification pending.
 
 - [x] Route starter mining reservations through the shared exact stock-capacity policy instead of a separate empty-or-partial-slot approximation. Added coverage for restricted slots and drop-specific capacity. Direct commits `76a59c6` and `2075df5`; CI verification pending.
+
+- [x] Allow ordinary iron ingots (bounded work batches, no custom components) in persisted resident work cargo so a future furnace output can use the same custody and save/reload path as raw iron. Added codec round-trip coverage for raw iron and ingots. Direct commits `de5c303`, `228dc48`, `9122f08`; furnace dispatch and in-game verification remain open; CI pending.
