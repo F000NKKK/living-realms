@@ -51,7 +51,7 @@ final class MinecraftStarterBread {
         var replacement = NonNullList.withSize(stock.getContainerSize(), ItemStack.EMPTY);
         for (int i = 0; i < replacement.size(); i++) replacement.set(i, stock.getItem(i).copy());
         if (!MinecraftStarterTools.take(replacement, Items.WHEAT, 3)
-                || !MinecraftStarterTools.store(replacement, output)) return Optional.empty();
+                || !MinecraftStarterTools.store(replacement, output, stock.getMaxStackSize())) return Optional.empty();
         var changes = new ArrayList<Slot>(4);
         for (int i = 0; i < replacement.size(); i++) {
             var before = stock.getItem(i);
