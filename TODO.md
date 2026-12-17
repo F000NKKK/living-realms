@@ -1269,4 +1269,9 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 
 ## Current quality-gate follow-up
 
-- [x] Add direct `ShelterSiteClaims` regressions for same-dimension overlapping and disjoint active construction grids, plus identical coordinates in different dimensions. No production behavior or coverage thresholds changed. CI for PR #4 is pending; verify the new test and the existing full quality gates before merging.
+- [x] Add direct `ShelterSiteClaims` regressions for same-dimension overlapping and disjoint active construction grids, plus identical coordinates in different dimensions. Merged to `master` in `a8a27e6`; post-merge CI run 50093871578 was still in progress at the last check. No production behavior or coverage thresholds changed.
+
+
+## Repository workflow
+
+- Push implementation, regression tests and the matching `TODO.md` update directly to the default branch (`master`). Do not create pull requests for routine development. Run the existing CI after each direct push and fix failures without weakening quality gates.
