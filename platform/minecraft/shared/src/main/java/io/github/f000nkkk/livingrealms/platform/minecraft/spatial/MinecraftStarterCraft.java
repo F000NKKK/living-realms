@@ -5,23 +5,16 @@ import java.util.Optional;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.BarrelInventoryInvoker;
 import net.minecraft.core.NonNullList;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingInput;
-import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 
 /** The one starter order: vanilla oak log to four planks, then a 2×2 crafting table. */
 final class MinecraftStarterCraft {
-    private static final Identifier PLANKS = Identifier.withDefaultNamespace("oak_planks");
-    private static final Identifier BENCH = Identifier.withDefaultNamespace("crafting_table");
-
     record Plan(int input, ItemStack debit, int output, ItemStack destination) {}
 
     private MinecraftStarterCraft() {}
@@ -79,22 +72,15 @@ final class MinecraftStarterCraft {
     }
 
     private static Optional<ItemStack> bench(ServerLevel world) {
-        var boards = vanilla(world, PLANKS, CraftingInput.of(1, 1, List.of(new ItemStack(Items.OAK_LOG))),
+        var boards = vanilla(world, CraftingInput.of(1, 1, List.of(new ItemStack(Items.OAK_LOG))),
                 Items.OAK_PLANKS, 4);
         if (boards.isEmpty()) return Optional.empty();
         var board = boards.orElseThrow().copyWithCount(1);
-        return vanilla(world, BENCH, CraftingInput.of(2, 2, List.of(board, board.copy(), board.copy(), board.copy())),
+        return vanilla(world, CraftingInput.of(2, 2, List.of(board, board.copy(), board.copy(), board.copy())),
                 Items.CRAFTING_TABLE, 1);
     }
 
-    static Optional<ItemStack> vanilla(ServerLevel world, Identifier recipe, CraftingInput input,
-            Item output, int count) {
-        return MinecraftVanillaRecipes.byKey(world, ResourceKey.create(Registries.RECIPE, recipe))
-                .filter(holder -> holder.value() instanceof CraftingRecipe)
-                .map(holder -> (CraftingRecipe) holder.value())
-                .filter(crafting -> crafting.matches(input, world))
-                .filter(crafting -> crafting.getRemainingItems(input).stream().allMatch(ItemStack::isEmpty))
-                .map(crafting -> crafting.assemble(input))
-                .filter(stack -> stack.is(output) && stack.getCount() == count && stack.getComponentsPatch().isEmpty());
+    static Optional<ItemStack> vanilla(ServerLevel world, CraftingInput input, Item output, int count) {
+        return MinecraftVanillaRecipes.crafting(world, input, output, count);
     }
 }
