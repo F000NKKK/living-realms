@@ -24,7 +24,7 @@ final class MinecraftStarterToolsTest {
 
     private static ItemStack stack(Item item, int count) {
         return new ItemStack(Holder.direct(item, DataComponentMap.builder().set(
-                DataComponents.MAX_STACK_SIZE, (item == Items.WOODEN_PICKAXE || item == Items.STONE_PICKAXE) ? 1 : 64).build()), count);
+                DataComponents.MAX_STACK_SIZE, (item == Items.WOODEN_PICKAXE || item == Items.STONE_PICKAXE || item == Items.IRON_PICKAXE) ? 1 : 64).build()), count);
     }
 
     private static MinecraftStarterTools.Output result() {
@@ -141,4 +141,27 @@ final class MinecraftStarterToolsTest {
         assertTrue(MinecraftStarterTools.plan(bin, output, MinecraftStarterTools.Tier.STONE).isNone());
     }
 
+    @Test
+    void ironPickaxePlanConsumesThreePlainIngotsAndTwoSticksAtomically() {
+        var bin = new SimpleContainer(stack(Items.IRON_INGOT, 3), stack(Items.STICK, 2),
+                stack(Items.RAW_IRON, 4), stack(Items.COBBLESTONE, 8));
+        var output = new MinecraftStarterTools.Output(stack(Items.IRON_PICKAXE, 1),
+                ItemStack.EMPTY, ItemStack.EMPTY);
+        var plan = MinecraftStarterTools.plan(bin, output, MinecraftStarterTools.Tier.IRON)
+                .toOptional().orElseThrow();
+
+        assertEquals(MinecraftStarterTools.Tier.IRON, plan.tier());
+        assertEquals(List.of(0, 1), plan.slots().stream()
+                .map(MinecraftStarterTools.Slot::index).toList());
+        assertTrue(plan.slots().get(0).after().is(Items.IRON_PICKAXE));
+        assertEquals(1, plan.slots().get(0).after().getCount());
+        assertTrue(plan.slots().get(1).after().isEmpty());
+        assertTrue(MinecraftStarterTools.current(bin, plan));
+        assertEquals(4, bin.getItem(2).getCount());
+        assertEquals(8, bin.getItem(3).getCount());
+
+        bin.getItem(0).shrink(1);
+        assertFalse(MinecraftStarterTools.current(bin, plan));
+        assertTrue(MinecraftStarterTools.plan(bin, output, MinecraftStarterTools.Tier.IRON).isNone());
+    }
 }
