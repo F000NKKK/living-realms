@@ -23,6 +23,8 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: independent builder travel
 
+- [x] Add transport coordinator regressions for native handoff refusal/acceptance, unavailable rest backoff, interruption retry, reporting failures, invalid ticket/berth admission and foreign owner access. Targets CI 50052431661 missed branches; new CI verification pending, full gates remain open. No production changes or quality gate relaxation.
+
 - [x] Add spatial family admission/preview, birth queue read-only traversal and failure recovery, and positioned citizen education evidence regressions. Targets missed Core paths from CI 50052431661; no production changes or quality gate relaxation. New CI verification pending; full coverage remains open, including birth index invariant failure.
 
 - [x] Add StarterFarm territory edge and registered fruit regressions, and CitizenTransportMotion unsupported geometry, failed interruption and foreign-owner access regressions, based on CI 50052431661 missed branches. No production changes or quality gate relaxation. New CI verification pending; full Core gates remain open.

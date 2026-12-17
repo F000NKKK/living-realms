@@ -334,4 +334,141 @@ final class CitizenTransportRoutesTest {
             routes.close();
         }
     }
+
+    @Test
+    void nativeHandoffRefusalRetainsArrivalUntilHostAccepts() {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var b = assigned(orders, 2, 10);
+        var shared = new CitizenMotionReservations();
+        var first = new Host(a, shared, at(-1));
+        var accepted = new java.util.ArrayList<BlockPoint>();
+        var second = new Host(b, shared, at(9)) {
+            @Override public boolean handoff(CitizenTransportOrders.Ticket ticket, BlockPoint berth) {
+                assertSame(b, ticket);
+                accepted.add(berth);
+                return true;
+            }
+        };
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertTrue(routes.admit(a, at(-1), first));
+            assertTrue(routes.admit(b, at(9), second));
+            routes.tick(0, true);
+            routes.tick(1, true);
+            assertThrows(IllegalArgumentException.class, () -> routes.dispatchArrivals(-1));
+            assertEquals(1, routes.dispatchArrivals(2));
+            assertEquals(java.util.List.of(at(9)), accepted);
+            assertTrue(routes.owns(a.worker()));
+            assertFalse(routes.owns(b.worker()));
+            assertEquals(0, routes.dispatchArrivals(2));
+            assertTrue(routes.takeArrival(a));
+        }
+    }
+
+    @Test
+    void unavailableRestBacksOffAndInterruptedMotionRetriesWithoutSaving() {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var shared = new CitizenMotionReservations();
+        var host = new Host(a, shared, at(-2));
+        host.available = false;
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertTrue(routes.admit(a, at(-1), host));
+            assertTrue(routes.tick(0, true));
+            host.available = true;
+            assertFalse(routes.tick(9, true));
+            assertEquals(0, host.plans);
+            assertTrue(routes.tick(10, true));
+            assertTrue(routes.moving(a.worker()));
+            host.blocked = true;
+            assertFalse(routes.tick(11, true));
+            assertFalse(routes.moving(a.worker()));
+            assertFalse(shared.covers(WORLD, at(-2)));
+            assertEquals(0, host.saves);
+            assertEquals(at(-2), host.rest);
+            host.blocked = false;
+            assertFalse(routes.tick(20, true));
+            assertTrue(routes.tick(21, true));
+            for (int tick = 22; tick <= 21 + CitizenStepMotion.TICKS; tick++) routes.tick(tick, true);
+            assertEquals(at(-1), host.rest);
+            assertEquals(1, host.saves);
+            assertTrue(routes.takeArrival(a));
+        }
+    }
+
+    @Test
+    void failingErrorReporterCannotPreventOtherResidentsFromArriving() {
+        for (boolean same : new boolean[]{true, false}) {
+            var orders = new CitizenTransportOrders();
+            var a = assigned(orders, 1, 0);
+            var b = assigned(orders, 2, 10);
+            var shared = new CitizenMotionReservations();
+            var primary = new IllegalStateException("rest unavailable");
+            var reporting = same ? primary : new IllegalStateException("reporting unavailable");
+            var first = new Host(a, shared, at(-1)) {
+                @Override public Optional<BlockPoint> readyRest() { throw primary; }
+                @Override public void failed(RuntimeException failure) {
+                    assertSame(primary, failure);
+                    throw reporting;
+                }
+            };
+            var second = new Host(b, shared, at(9));
+            try (var routes = new CitizenTransportRoutes(orders)) {
+                assertTrue(routes.admit(a, at(-1), first));
+                assertTrue(routes.admit(b, at(9), second));
+                assertTrue(routes.tick(0, true));
+                assertArrayEquals(same ? new Throwable[0] : new Throwable[]{reporting}, primary.getSuppressed());
+                assertTrue(routes.tick(1, true));
+                assertTrue(routes.takeArrival(b));
+                assertTrue(routes.owns(a.worker()));
+                assertFalse(routes.tick(9, true));
+            }
+        }
+    }
+
+    @Test
+    void routeAdmissionRejectsForgedTicketsAndInvalidBerthsAndClosedCoordinator() {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var host = new Host(a, new CitizenMotionReservations(), at(-1));
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertTrue(routes.hasRoom(a.worker()));
+            assertFalse(routes.admit(null, at(-1), host));
+            assertFalse(routes.admit(new CitizenTransportOrders.Ticket(a.order(), null, a.phase()), at(-1), host));
+            assertFalse(routes.admit(new CitizenTransportOrders.Ticket(a.order(), a.worker(),
+                    CitizenTransportOrders.Phase.QUEUED), at(-1), host));
+            assertFalse(routes.admit(new CitizenTransportOrders.Ticket(a.order(), a.worker(), a.phase()), at(-1), host));
+            assertFalse(routes.admit(a, new BlockPoint(-1, 66, 0), host));
+            assertFalse(routes.moving(a.worker()));
+            assertTrue(routes.admit(a, at(-1), host));
+            assertFalse(routes.hasRoom(a.worker()));
+            routes.close();
+            assertFalse(routes.hasRoom(a.worker()));
+            assertFalse(routes.tick(0, true));
+            assertEquals(0, routes.dispatchArrivals(1));
+        }
+    }
+
+    @Test
+    void nonOwnerCannotOperateRouteCoordinator() throws Exception {
+        var orders = new CitizenTransportOrders();
+        var a = assigned(orders, 1, 0);
+        var host = new Host(a, new CitizenMotionReservations(), at(-1));
+        try (var routes = new CitizenTransportRoutes(orders)) {
+            assertTrue(routes.admit(a, at(-1), host));
+            var task = new java.util.concurrent.FutureTask<Void>(() -> {
+                assertThrows(IllegalStateException.class, () -> routes.tick(0, true));
+                assertThrows(IllegalStateException.class, () -> routes.dispatchArrivals(1));
+                assertThrows(IllegalStateException.class, routes::close);
+                return null;
+            });
+            var thread = new Thread(task, "foreign-route-test");
+            thread.setDaemon(true);
+            thread.start();
+            task.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(routes.owns(a.worker()));
+            assertTrue(routes.tick(0, true));
+            assertTrue(routes.takeArrival(a));
+        }
+    }
 }
