@@ -38,9 +38,10 @@ final class MinecraftWorkCargoTest {
 
         assertTrue(MinecraftWorkCargo.room(stock, new ItemStack(Items.OAK_LOG, 5)));
         assertTrue(MinecraftWorkCargo.room(stock, new ItemStack(Items.STONE, 1)));
-        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.DIAMOND, 5)));
+        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.DIAMOND, 64)));
         assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.COPPER_INGOT, 3)));
-        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.DIAMOND, 6)));
+        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.DIAMOND, 65)));
+        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.IRON_PICKAXE, 2)));
         assertFalse(MinecraftWorkCargo.room(stock, ItemStack.EMPTY));
 
         var named = new ItemStack(Items.OAK_LOG, 1);
@@ -89,14 +90,16 @@ final class MinecraftWorkCargoTest {
     }
 
     @Test
-    void ordinaryRecipeProductsAreRecoverableButCustomOrOversizedStacksAreNot() {
+    void ordinaryRecipeProductsAcceptTheirFullNativeStackLimitButRejectOverflow() {
         assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.GOLD_INGOT, 2)));
         assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.DIAMOND, 1)));
+        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.IRON_INGOT, 64)));
+        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.IRON_INGOT, 65)));
 
         var named = new ItemStack(Items.IRON_INGOT, 1);
         named.set(DataComponents.CUSTOM_NAME, Component.literal("bound output"));
         assertFalse(MinecraftWorkCargo.recoverable(named));
-        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.IRON_INGOT, 6)));
+        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.IRON_INGOT, 65)));
         assertFalse(MinecraftWorkCargo.recoverable(ItemStack.EMPTY));
     }
 
