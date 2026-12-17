@@ -67,6 +67,13 @@ final class MinecraftVanillaRecipesTest {
                 Identifier.withDefaultNamespace("minecraft_test_missing"));
         assertTrue(MinecraftVanillaRecipes.byKey(null, key).isEmpty());
         assertTrue(MinecraftVanillaRecipes.byKey(null, null).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.crafting(null,
+                CraftingInput.of(1, 1, java.util.List.of(new ItemStack(Items.OAK_LOG))),
+                Items.OAK_PLANKS, 4).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.crafting(null,
+                CraftingInput.of(1, 1, java.util.List.of(new ItemStack(Items.OAK_LOG))),
+                Items.OAK_PLANKS, 0).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.crafting(null, null, Items.OAK_PLANKS, 4).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING,
                 new ItemStack(Items.RAW_IRON)).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING, ItemStack.EMPTY).isEmpty());
