@@ -33,7 +33,7 @@ final class MinecraftWorkCargoTest {
     }
 
     @Test
-    void roomAcceptsAnEmptySlotButRejectsUnsupportedOrModifiedCargo() {
+    void roomAcceptsAnyOrdinaryRecipeCargoButRejectsModifiedCargo() {
         var stock = new SimpleContainer(1);
 
         assertTrue(MinecraftWorkCargo.room(stock, new ItemStack(Items.OAK_LOG, 5)));
