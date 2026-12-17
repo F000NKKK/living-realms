@@ -6,6 +6,7 @@ import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations.NativeOutcome;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 /** Construction retries retain the accepted order; only feedback is de-duplicated. */
 final class StarterBuildStall {
@@ -16,6 +17,20 @@ final class StarterBuildStall {
         private final String message;
         Obstruction(String message) { this.message = message; }
         String message() { return message; }
+    }
+
+    enum TravelArrival { REACHED, WAIT_FOR_PROJECTION, UNREACHED }
+
+    /** Logical arrival alone cannot authorize work. A temporarily missing or stale projection
+     * is not a rejected route; reconciliation may restore the very same stance. */
+    static TravelArrival arrival(BlockPoint goal, Option<BlockPoint> logicalRest, Predicate<BlockPoint> liveAt) {
+        if (logicalRest.isNone()) {
+            return TravelArrival.WAIT_FOR_PROJECTION;
+        }
+        if (!logicalRest.isSomeAnd(goal::equals)) {
+            return TravelArrival.UNREACHED;
+        }
+        return liveAt.test(goal) ? TravelArrival.REACHED : TravelArrival.WAIT_FOR_PROJECTION;
     }
 
     /** One journal publication may be reused only after a proven pre-write refusal. */

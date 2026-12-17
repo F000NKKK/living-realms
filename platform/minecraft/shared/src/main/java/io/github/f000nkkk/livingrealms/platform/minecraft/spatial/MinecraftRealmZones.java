@@ -2967,16 +2967,12 @@ public final class MinecraftRealmZones {
                     if (held.phase() == BuilderPhase.BUILDING_HOME && build != null
                             && build.job.equals(held.job().token())) {
                         activeCitizenRoutes.remove(route.citizen(), route);
-                        if (build.repairTravel) {
-                            build.repairTravel = false;
-                            build.walking = false;
-                            build.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
-                        } else if (!route.task().expected().equals(build.stance)
-                                || !workerAtShelterPoint(held, build.stance)) {
-                            stopStarterBuild(held);
-                        } else {
-                            build.walking = false;
-                        }
+                        var run = build;
+                        if (!run.walking) continue;
+                        var arrival = run.repairTravel ? StarterBuildStall.TravelArrival.UNREACHED
+                                : StarterBuildStall.arrival(run.stance, some(route.task().expected()),
+                                        point -> workerAtShelterPoint(held, point));
+                        finishStarterTravelAttempt(held, run, arrival);
                         continue;
                     }
                     if (!route.task().expected().equals(held.destination())
@@ -7248,6 +7244,34 @@ public final class MinecraftRealmZones {
                 .ok().inspect(current -> run.supply = some(current));
     }
 
+    /** Retain the accepted construction and any pending debit while only travel is retried. */
+    private void finishStarterTravelAttempt(HeldShelter held, StarterBuild run,
+            StarterBuildStall.TravelArrival arrival) {
+        run.walking = false;
+        if (run.repairTravel) {
+            run.repairTravel = false;
+            run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
+            return;
+        }
+        if (arrival == StarterBuildStall.TravelArrival.REACHED) {
+            return;
+        }
+        run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
+        if (arrival == StarterBuildStall.TravelArrival.WAIT_FOR_PROJECTION) {
+            run.releaseRetreatScan();
+            return;
+        }
+        if (run.ordinal == run.count) {
+            run.exit.rejected(run.stance, held.job().refuge());
+            run.repairOnReturn = run.scaffold.isPresent();
+            if (!run.repairOnReturn) {
+                recordStarterObstruction(held, run, StarterBuildStall.Obstruction.RETREAT);
+            }
+        } else {
+            retryWithoutRetreat(run, run.stance);
+        }
+    }
+
     private void tickStarterBuild(HeldShelter held) {
         var run = build;
         refreshStarterSupply(held, run, false);
@@ -7257,19 +7281,14 @@ public final class MinecraftRealmZones {
         var settlement = job.settlement();
         if (run.walking) {
             if (!activeCitizenRoutes.containsKey(job.worker())) {
-                run.walking = false;
-                run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
-                if (run.repairTravel) {
-                    run.repairTravel = false;
-                    return;
-                }
-                if (returning) {
-                    run.exit.rejected(run.stance, job.refuge());
-                    run.repairOnReturn = run.scaffold.isPresent();
-                    if (run.repairOnReturn) return;
-                }
-                if (returning) recordStarterObstruction(held, run, StarterBuildStall.Obstruction.RETREAT);
-                else retryWithoutRetreat(run, run.stance);
+                // A route may expire just after the last logical step committed.
+                // Recheck the authoritative rest instead of rejecting an already reached goal.
+                var logical = citizens.positionedCitizens(settlement.id()).stream()
+                        .filter(row -> job.worker().equals(row.identity().citizen()))
+                        .findFirst().map(row -> row.rest().map(CitizenPosition.Rest::point)).orElseGet(() -> none());
+                var arrival = run.repairTravel ? StarterBuildStall.TravelArrival.UNREACHED
+                        : StarterBuildStall.arrival(run.stance, logical, point -> workerAtShelterPoint(held, point));
+                finishStarterTravelAttempt(held, run, arrival);
             }
             return;
         }
@@ -7287,12 +7306,16 @@ public final class MinecraftRealmZones {
         var worker = rows.stream().filter(row -> job.worker().equals(row.identity().citizen()))
                 .findFirst().orElse(null);
         if (worker == null || worker.rest().isNone()) {
-            stopStarterBuild(held);
+            // currentShelterJob still checks worker eligibility and authority.
+            // Let the normal bounded projection pass restore a temporarily missing rest.
+            run.releaseRetreatScan();
             return;
         }
         var start = worker.rest().toOptional().orElseThrow().point();
         if (!workerAtShelterPoint(held, start)) {
-            stopStarterBuild(held);
+            // No placement, stock debit or route admission until the native
+            // projection agrees with a current logical rest again.
+            run.releaseRetreatScan();
             return;
         }
         if ((!returning || (run.repairOnReturn && !start.equals(job.refuge()))) && restoreStarterSupports(held, start)) {

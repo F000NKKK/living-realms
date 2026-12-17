@@ -6,12 +6,47 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations.Na
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import org.junit.jupiter.api.Test;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class StarterBuildStallTest {
+    @Test
+    void committedArrivalWaitsForProjectionThenReusesTheSameStand() {
+        var goal = new BlockPoint(4, 92, 4);
+        var logical = some(goal);
+        var nativeReady = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var observations = new java.util.ArrayList<BlockPoint>();
+        java.util.function.Predicate<BlockPoint> live = point -> {
+            observations.add(point);
+            return nativeReady.get();
+        };
+        assertEquals(StarterBuildStall.TravelArrival.WAIT_FOR_PROJECTION,
+                StarterBuildStall.arrival(goal, logical, live));
+        nativeReady.set(true);
+        assertEquals(StarterBuildStall.TravelArrival.REACHED,
+                StarterBuildStall.arrival(goal, logical, live));
+        assertEquals(List.of(goal, goal), observations, "do not replace the authored stance during reconciliation");
+    }
+
+    @Test
+    void missingLogicalRestWaitsButAuthoritativelyDifferentRestRejectsOnlyTheRoute() {
+        var goal = new BlockPoint(4, 92, 4);
+        var interrupted = new BlockPoint(4, 92, 3);
+        java.util.function.Predicate<BlockPoint> noNativeRead = point -> {
+            throw new AssertionError("no native read without matching logical rest");
+        };
+        assertEquals(StarterBuildStall.TravelArrival.WAIT_FOR_PROJECTION,
+                StarterBuildStall.arrival(goal,
+                        none(), noNativeRead));
+        assertEquals(StarterBuildStall.TravelArrival.UNREACHED,
+                StarterBuildStall.arrival(goal,
+                        some(interrupted), noNativeRead));
+    }
+
     @Test
     void blockedWallStanceSelectsAnAlternativeForTheSameUncommittedBlock() {
         var route = new StarterBuildStall.PlacementApproach();
