@@ -49,10 +49,13 @@ public final class MinecraftWorkCargo {
         if (stock == null || !recoverable(held)) return false;
         int remaining = held.getCount();
         for (int i = 0; i < stock.getContainerSize(); i++) {
+            if (!stock.canPlaceItem(i, held)) continue;
             var current = stock.getItem(i);
-            if (current.isEmpty()) remaining -= held.getMaxStackSize();
-            else if (current.is(held.getItem()) && current.getComponentsPatch().isEmpty()) {
-                remaining -= Math.max(0, current.getMaxStackSize() - current.getCount());
+            if (current.isEmpty()) {
+                remaining -= Math.min(held.getMaxStackSize(), stock.getMaxStackSize());
+            } else if (ItemStack.isSameItemSameComponents(current, held)) {
+                int limit = Math.min(current.getMaxStackSize(), stock.getMaxStackSize());
+                remaining -= Math.max(0, limit - current.getCount());
             }
             if (remaining <= 0) return true;
         }
