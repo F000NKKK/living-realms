@@ -106,8 +106,10 @@ final class MinecraftStarterTools {
             case IRON -> take(current, Items.IRON_INGOT, HEAD_ITEMS)
                     && take(current, Items.STICK, STICKS_FOR_PICKAXE);
         };
-        if (!ingredients || !store(current, result.planks()) || !store(current, result.sticks())
-                || !store(current, result.pickaxe())) return none();
+        int slotLimit = stock.getMaxStackSize();
+        if (!ingredients || !store(current, result.planks(), slotLimit)
+                || !store(current, result.sticks(), slotLimit)
+                || !store(current, result.pickaxe(), slotLimit)) return none();
         var changed = new ArrayList<Slot>(6);
         for (int i = 0; i < current.size(); i++) {
             var before = stock.getItem(i);
@@ -133,12 +135,15 @@ final class MinecraftStarterTools {
         return owed == 0;
     }
 
-    static boolean store(NonNullList<ItemStack> slots, ItemStack output) {
+    static boolean store(NonNullList<ItemStack> slots, ItemStack output, int slotLimit) {
+        if (output.isEmpty()) return true;
+        if (slotLimit <= 0) return false;
         int remaining = output.getCount();
         for (int i = 0; remaining > 0 && i < slots.size(); i++) {
             var present = slots.get(i);
             if (!present.isEmpty() && ItemStack.isSameItemSameComponents(present, output)) {
-                int count = Math.min(remaining, present.getMaxStackSize() - present.getCount());
+                int limit = Math.min(slotLimit, Math.min(present.getMaxStackSize(), output.getMaxStackSize()));
+                int count = Math.min(remaining, Math.max(0, limit - present.getCount()));
                 if (count > 0) {
                     present.grow(count);
                     remaining -= count;
@@ -147,7 +152,7 @@ final class MinecraftStarterTools {
         }
         for (int i = 0; remaining > 0 && i < slots.size(); i++) {
             if (slots.get(i).isEmpty()) {
-                int count = Math.min(remaining, output.getMaxStackSize());
+                int count = Math.min(remaining, Math.min(slotLimit, output.getMaxStackSize()));
                 slots.set(i, output.copyWithCount(count));
                 remaining -= count;
             }
