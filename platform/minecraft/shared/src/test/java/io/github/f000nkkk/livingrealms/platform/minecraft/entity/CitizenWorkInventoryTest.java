@@ -67,24 +67,24 @@ final class CitizenWorkInventoryTest {
         var other = new UUID(0, 4);
         // The lightweight bootstrap does not bind item components. The
         // persisted codec needs real registered holders, not direct test holders.
-        for (var item : new Item[]{Items.BREAD, Items.WHEAT}) {
+        for (var item : new Item[]{Items.BREAD, Items.WHEAT, Items.RAW_IRON, Items.IRON_INGOT}) {
             var holder = item.builtInRegistryHolder();
             if (!holder.areComponentsBound()) {
                 holder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 64).build());
             }
         }
-        inventory.bind(RESIDENT, HOME).setItem(0, new ItemStack(Items.BREAD, 1));
-        inventory.bind(other, HOME).setItem(0, new ItemStack(Items.WHEAT, 3));
+        inventory.bind(RESIDENT, HOME).setItem(0, new ItemStack(Items.IRON_INGOT, 3));
+        inventory.bind(other, HOME).setItem(0, new ItemStack(Items.RAW_IRON, 2));
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         var ops = RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
         var encoded = CitizenWorkInventory.CODEC.encodeStart(ops, inventory).getOrThrow();
         var restored = CitizenWorkInventory.CODEC.parse(ops, encoded).getOrThrow();
         var bread = restored.bind(RESIDENT, HOME);
         assertSame(bread, restored.bind(RESIDENT, HOME));
-        assertTrue(bread.getItem(0).is(Items.BREAD));
-        assertEquals(1, bread.getItem(0).getCount());
-        assertTrue(restored.bind(other, HOME).getItem(0).is(Items.WHEAT));
-        assertEquals(3, restored.bind(other, HOME).getItem(0).getCount());
+        assertTrue(bread.getItem(0).is(Items.IRON_INGOT));
+        assertEquals(3, bread.getItem(0).getCount());
+        assertTrue(restored.bind(other, HOME).getItem(0).is(Items.RAW_IRON));
+        assertEquals(2, restored.bind(other, HOME).getItem(0).getCount());
         assertNull(restored.bind(RESIDENT, new UUID(0, 5)));
     }
 
