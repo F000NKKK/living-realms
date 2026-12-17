@@ -1161,14 +1161,22 @@ public final class ShelterPlacementJournal {
             throws IOException {
         var plan = loadPlan(planPath);
         var evidence = readRecovery(pendingPath, receiptPath);
+        var recovered = new ApprovedRecovery(plan, evidence);
+        validateRecovery(recovered);
+        return recovered;
+    }
+
+    private static void validateRecovery(ApprovedRecovery recovered) throws IOException {
+        var plan = recovered.plan();
+        var evidence = recovered.evidence();
         if (evidence.pending().isSomeAnd(intent -> !plan.matches(intent))) {
             throw new IOException("Pending placement does not match approved shelter archive");
         }
+        int total = plan.requirements().plan().cellCount();
         if (evidence.receipt().isSomeAnd(receipt -> !plan.matches(receipt.intent())
-                || receipt.progress().totalCells() != plan.requirements().plan().cellCount())) {
+                || !appliedProgress(receipt.intent(), total).equals(receipt.progress()))) {
             throw new IOException("Applied receipt does not match approved shelter archive");
         }
-        return new ApprovedRecovery(plan, evidence);
     }
 
     /** Relation of the retained receipt to the current pending step of the approved plan. */
@@ -1274,9 +1282,13 @@ public final class ShelterPlacementJournal {
         return inspectRecovery(recovered, prefixReader, pendingReader);
     }
 
-    /** Evaluate one already validated snapshot without reopening its archive files. */
+    /** Validate and evaluate one detached snapshot without reopening its archive files. */
     public static RecoveryInspection inspectRecovery(ApprovedRecovery recovered,
             PrefixReader prefixReader, PendingReader pendingReader) throws IOException {
+        requireNonNull(recovered);
+        requireNonNull(prefixReader);
+        requireNonNull(pendingReader);
+        validateRecovery(recovered);
         var evidence = recovered.evidence();
         var plan = recovered.plan();
         if (evidence.pending().isNone()) {

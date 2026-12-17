@@ -26,6 +26,8 @@ The detached whole-site planner treats material validation and owner terrain cap
 
 The recovered construction site domain retains its independently authenticated bounded catalog of completed footprints for subsequent admissions, not just startup validation. Completed order identities remain unavailable and same-dimension planning grids cannot overlap those footprints, including temporary access and scaffold cells outside the permanent blueprint. These immutable records do not consume active crew slots. The host remains responsible for external and newly completed footprints and native authorization; no persistence format changes.
 
+Detached placement recovery inspection validates the pending intent and complete applied receipt against the independently approved plan before any native observation. The verified cursor and status must equal the exact successor of the paid cell, including the original total cell count. In-memory callers cannot bypass the file reader's identity and cursor checks. This is an evidence-validation boundary, not authority to replay or retire a pending operation.
+
 ## Engineering intelligence
 
 An engineering sample records components, relative geometry, connections, input/output ports, configuration, energy and measured throughput. Reusable modules can be composed into factories. The engineering solver validates power, direction, clearance, inputs, outputs, throughput and configuration, while the architecture generator handles exterior and layout. Commissioning verifies actual machine behavior. Unsupported mod operations or unknown configurations require manual intervention or an adapter; never invent their semantics.

@@ -2027,4 +2027,58 @@ final class ShelterPlacementJournalTest {
         ShelterPlacementJournal.save(path, valid());
         assertEquals(valid(), ShelterPlacementJournal.load(path));
     }
+
+    @Test
+    void detachedRecoveryRejectsForeignIntentAndForgedReceiptBeforeAnyObservation() throws IOException {
+        var plan = archivedPlan();
+        var first = receiptAt(plan, 0);
+        var second = receiptAt(plan, 1);
+        int total = plan.requirements().plan().cellCount();
+        var foreign = new ShelterPlacementJournal.SavedPlan(new UUID(90, 1), plan.settlement(),
+                plan.worker(), plan.approval(), plan.dimension(), plan.requirements());
+        var wrong = receiptAt(foreign, 0);
+        ShelterPlacementJournal.PrefixReader noPrefix = (dimension, cell) -> fail("unvalidated prefix");
+        ShelterPlacementJournal.PendingReader noPending = intent -> fail("unvalidated intent");
+        var badIntents = java.util.List.of(wrong.intent(), new ShelterPlacementIntent(
+                plan.order(), plan.settlement(), plan.worker(), plan.approval(), total,
+                plan.dimension(), first.intent().target(), AIR, first.intent().desiredBlock(),
+                SOURCE, 3, first.intent().item(), 5, first.intent().cost()));
+        for (var bad : badIntents) {
+            var evidence = new ShelterPlacementJournal.RecoveryEvidence(some(bad), none());
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.inspectRecovery(
+                    new ShelterPlacementJournal.ApprovedRecovery(plan, evidence), noPrefix, noPending));
+        }
+        var invalid = java.util.List.of(wrong,
+                new ShelterWorkReservations.AppliedCheckpoint(first.intent(),
+                        new ShelterConstructionOrder.Progress(2, total, ShelterConstructionOrder.Status.READY)),
+                new ShelterWorkReservations.AppliedCheckpoint(first.intent(),
+                        new ShelterConstructionOrder.Progress(1, total + 1, ShelterConstructionOrder.Status.READY)),
+                new ShelterWorkReservations.AppliedCheckpoint(first.intent(),
+                        new ShelterConstructionOrder.Progress(1, total, ShelterConstructionOrder.Status.COMPLETE)),
+                new ShelterWorkReservations.AppliedCheckpoint(first.intent(),
+                        new ShelterConstructionOrder.Progress(-1, total, ShelterConstructionOrder.Status.READY)));
+        for (var receipt : invalid) {
+            for (Option<ShelterPlacementIntent> pending : java.util.List.of(
+                    io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.<ShelterPlacementIntent>none(),
+                    some(first.intent()), some(second.intent()))) {
+                var evidence = new ShelterPlacementJournal.RecoveryEvidence(pending, some(receipt));
+                assertThrows(IOException.class, () -> ShelterPlacementJournal.inspectRecovery(
+                        new ShelterPlacementJournal.ApprovedRecovery(plan, evidence), noPrefix, noPending));
+            }
+        }
+        var seen = new java.util.ArrayList<MaterializedShelter.Cell>();
+        var evidence = new ShelterPlacementJournal.RecoveryEvidence(some(second.intent()), some(first));
+        var result = ShelterPlacementJournal.inspectRecovery(
+                new ShelterPlacementJournal.ApprovedRecovery(plan, evidence), (dimension, cell) -> {
+                    assertEquals(plan.dimension(), dimension);
+                    seen.add(cell);
+                    return ShelterPlacementJournal.PrefixObservation.MATCH;
+                }, intent -> {
+                    assertEquals(second.intent(), intent);
+                    return some(new ShelterPlacementIntent.Observation(
+                            intent.beforeBlock(), intent.item(), intent.beforeCount()));
+                });
+        assertEquals(java.util.List.of(plan.requirements().plan().cellAt(0)), seen);
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.PENDING_UNCHANGED, result.finding());
+    }
 }
