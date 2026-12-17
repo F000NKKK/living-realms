@@ -323,3 +323,8 @@ the refuge, a loaded, permitted air cell at a former support location does
 not prevent completion. An occupied, wet, foreign or unavailable location
 still cannot stand in for a removed support. This observation does not
 advance the scaffold removal cursor or remove anything from the world.
+
+
+## Active starter-build lifetime
+
+The initial five-minute active-build lease is not a deadline for legitimate material production. While the exact approved quarry remains authorized for this job and its reconciled supply demand still has dispatch work outstanding, the host renews the lease in bounded increments. Each successfully committed paid placement also renews it. This does not renew a job with no valid quarry or no outstanding demand, and it does not relax owner, marker, dimension, worker, depot, route, journal, or per-placement debit checks. A world restart still requires separate recovery verification; an in-memory lease renewal is not evidence of durable restart recovery.
