@@ -23,6 +23,8 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: independent builder travel
 
+- [x] Add spatial family admission/preview, birth queue read-only traversal and failure recovery, and positioned citizen education evidence regressions. Targets missed Core paths from CI 50052431661; no production changes or quality gate relaxation. New CI verification pending; full coverage remains open, including birth index invariant failure.
+
 - [x] Add StarterFarm territory edge and registered fruit regressions, and CitizenTransportMotion unsupported geometry, failed interruption and foreign-owner access regressions, based on CI 50052431661 missed branches. No production changes or quality gate relaxation. New CI verification pending; full Core gates remain open.
 
 - [x] Follow CI 50052431661 exact missed retreat branches: test invalid geometry, terminal endpoint refusal, worker deadline at stationary/search/witness boundaries, and a disconnected eight-step corridor. Previous retreat line violation is gone; branch coverage and full Core gates remain pending. No thresholds changed.

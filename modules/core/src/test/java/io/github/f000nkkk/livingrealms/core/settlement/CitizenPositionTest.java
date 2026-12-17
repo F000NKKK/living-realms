@@ -322,4 +322,38 @@ final class CitizenPositionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void positionedSnapshotSortsResidentsAndPreservesOptionalEducationEvidence() {
+        for (var backend : MemoryBackend.values()) {
+            var builder = new ComponentTypeRegistry.Builder();
+            for (var schema : List.of(CitizenPopulation.SCHEMA, CitizenPosition.SCHEMA,
+                    CitizenLifeStorage.SCHEMA, CitizenEducationStorage.SCHEMA)) {
+                assertTrue(builder.register(schema).isOk());
+            }
+            var catalog = builder.build(Revision.INITIAL);
+            var budget = new MemoryBudget(65536);
+            try (var settlements = settlements();
+                 var store = EcsStorage.open(budget, backend, 65536, 8, catalog).ok().toOptional().orElseThrow()) {
+                assertTrue(settlements.found(SETTLEMENT, FOUNDER, WORLD, CENTER).isOk());
+                var population = new CitizenPopulation(store, catalog);
+                var positions = new CitizenPosition(store, catalog);
+                var second = population.admit(settlements, SECOND, SETTLEMENT).ok().toOptional().orElseThrow();
+                var first = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
+                var evidence = CitizenEducation.EMPTY.recordLesson(CitizenSkills.Trade.BUILDER, 5);
+                assertTrue(new CitizenEducationStorage(store, catalog).initialize(first, evidence).isOk());
+                assertTrue(positions.place(settlements, second, WORLD, new BlockPoint(1, 64, 0)).isOk());
+                var waiting = positions.positionedSnapshot(SETTLEMENT).ok().toOptional().orElseThrow();
+                assertEquals(List.of(SECOND), waiting.stream().map(row -> row.identity().citizen()).toList());
+                assertTrue(waiting.getFirst().education().isNone());
+                assertTrue(positions.place(settlements, first, WORLD, CENTER).isOk());
+                var placed = positions.positionedSnapshot(SETTLEMENT).ok().toOptional().orElseThrow();
+                assertEquals(List.of(CITIZEN, SECOND), placed.stream().map(row -> row.identity().citizen()).toList());
+                assertEquals(evidence, placed.getFirst().education().toOptional().orElseThrow());
+                assertTrue(placed.getLast().education().isNone());
+                assertEquals(List.of(), positions.positionedSnapshot(new UUID(99, 99)).ok().toOptional().orElseThrow());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }

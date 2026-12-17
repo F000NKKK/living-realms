@@ -84,4 +84,22 @@ final class CitizenFamilySnapshotTest {
         assertThrows(IllegalArgumentException.class, () -> new CitizenFamilySnapshot(
                 CitizenFamilySnapshot.Parentage.UNKNOWN, none(), none(), 0, List.of(id(2))));
     }
+
+    @Test
+    void spatialFamilyViewAdmitsMoreThanOnePartitionButRejectsUnboundedInput() {
+        var residents = new ArrayList<CitizenPosition.State>();
+        residents.add(row(HOME, 1, some(new CitizenLineage.Founder())));
+        for (int i = 2; i <= CitizenPopulation.MAX_ADMISSION_ROWS; i++) {
+            residents.add(row(ELSEWHERE, i, none()));
+        }
+        int child = CitizenPopulation.MAX_ADMISSION_ROWS + 1;
+        residents.add(row(HOME, child, some(new CitizenLineage.Parents(id(1), id(child + 1)))));
+        assertTrue(CitizenFamilySnapshot.inspect(HOME, id(1), residents).isNone());
+        var family = CitizenFamilySnapshot.inspectSpatial(HOME, id(1), residents).toOptional().orElseThrow();
+        assertEquals(1, family.knownChildren());
+        assertEquals(List.of(id(child)), family.children());
+        int limit = CitizenSpatialArchive.MAX_PARTITIONS * CitizenPopulation.MAX_ADMISSION_ROWS;
+        assertTrue(CitizenFamilySnapshot.inspectSpatial(HOME, id(1),
+                Collections.nCopies(limit + 1, residents.getFirst())).isNone());
+    }
 }

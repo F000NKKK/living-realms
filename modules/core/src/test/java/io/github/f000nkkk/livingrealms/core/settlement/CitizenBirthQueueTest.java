@@ -226,4 +226,41 @@ final class CitizenBirthQueueTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void traversalPreservesInspectionOrderAndRecoversAfterVisitorFailure() throws java.io.IOException {
+        for (var backend : MemoryBackend.values()) {
+            int bytes = CitizenBirthQueue.memoryBytes(3);
+            var budget = new MemoryBudget(bytes);
+            try (var scope = new MemoryScope(budget, backend)) {
+                var queue = CitizenBirthQueue.allocate(scope.allocateArena(bytes).ok().toOptional().orElseThrow(), 3)
+                        .ok().toOptional().orElseThrow();
+                var a = event(1, 0);
+                var b = event(2, 0);
+                var c = event(3, 0);
+                for (var birth : List.of(a, b, c)) assertTrue(queue.schedule(birth).isOk());
+                queue.process(500, 1, e -> CitizenBirthQueue.Outcome.RETRY);
+                var expected = List.of(b, c, a);
+                var visited = new java.util.ArrayList<CitizenBirthEvent>();
+                queue.visit(visited::add);
+                assertEquals(expected, visited);
+                assertThrows(IllegalStateException.class, () -> queue.visit(e -> queue.visit(x -> {})));
+                assertThrows(IllegalStateException.class, () -> queue.process(500, 1, e -> {
+                    assertThrows(IllegalStateException.class, () -> queue.visit(x -> {}));
+                    throw new IllegalStateException("handler stopped");
+                }));
+                var failure = new java.io.IOException("checkpoint write failed");
+                assertSame(failure, assertThrows(java.io.IOException.class, () -> queue.visit(e -> {
+                    if (e.equals(c)) throw failure;
+                })));
+                assertEquals(expected, queue.snapshot());
+                visited.clear();
+                queue.visit(visited::add);
+                assertEquals(expected, visited);
+                assertEquals(3, queue.process(500, 3, e -> CitizenBirthQueue.Outcome.COMPLETED).completed());
+                assertEquals(List.of(), queue.snapshot());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
