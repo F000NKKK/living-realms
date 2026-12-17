@@ -6,6 +6,7 @@ import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
@@ -86,6 +87,9 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
                     if (!checkpointProof.test(checkpoint)) {
                         throw new IOException("Physical and logical shelter checkpoint is not confirmed");
                     }
+                    // A foreign proof must not acknowledge a replaced pending
+                    // intent or predecessor, including the first paid cell.
+                    requireRecords(some(intent), previous);
                     if (previous.isSome()) {
                         ShelterPlacementJournal.advanceCheckpoint(receiptPath, pendingPath, approved,
                                 previous.toOptional().orElseThrow(), checkpoint);
@@ -111,6 +115,9 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
             // reentrant calls and unchecked exceptions from that boundary.
             stage = Stage.UNCERTAIN;
             durability.confirm(request);
+            // The barrier alone does not establish that the exact expected
+            // records survived it. Never acknowledge changed recovery evidence.
+            requireRecords(next == Stage.CLOSED ? none() : some(intent), retainedReceipt);
             stage = next;
             return ShelterPlacementDispatch.Persistence.DURABLE;
         } catch (IOException failure) {
@@ -138,6 +145,14 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
         var actual = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath).receipt();
         if (!actual.equals(expected)) {
             throw new IOException("Unexpected retained placement receipt");
+        }
+    }
+
+    private void requireRecords(Option<ShelterPlacementIntent> pending,
+            Option<ShelterWorkReservations.AppliedCheckpoint> receipt) throws IOException {
+        var actual = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath);
+        if (!actual.pending().equals(pending) || !actual.receipt().equals(receipt)) {
+            throw new IOException("Placement records changed across confirmation");
         }
     }
 

@@ -28,6 +28,8 @@ The recovered construction site domain retains its independently authenticated b
 
 Detached placement recovery inspection validates the pending intent and complete applied receipt against the independently approved plan before any native observation. The verified cursor and status must equal the exact successor of the paid cell, including the original total cell count. In-memory callers cannot bypass the file reader's identity and cursor checks. This is an evidence-validation boundary, not authority to replay or retire a pending operation.
 
+The blocking placement persistence adapter revalidates the exact pending intent and prior receipt after a foreign checkpoint proof, before publishing a new receipt. Every successful durability barrier also requires readback of the expected record pair (including proven pending absence after removal). Replacement or loss signals uncertainty without further writes or compensation. The host still owns exclusive paths and must independently establish native durability; readback is not a filesystem transaction or a replay permit.
+
 ## Engineering intelligence
 
 An engineering sample records components, relative geometry, connections, input/output ports, configuration, energy and measured throughput. Reusable modules can be composed into factories. The engineering solver validates power, direction, clearance, inputs, outputs, throughput and configuration, while the architecture generator handles exterior and layout. Commissioning verifies actual machine behavior. Unsupported mod operations or unknown configurations require manual intervention or an adapter; never invent their semantics.
