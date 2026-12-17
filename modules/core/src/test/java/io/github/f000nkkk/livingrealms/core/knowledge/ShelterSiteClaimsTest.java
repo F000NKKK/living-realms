@@ -30,7 +30,14 @@ final class ShelterSiteClaimsTest {
     }
 
     private static ShelterPlacementJournal.SavedPlan approved(long order, long worker, NamespacedId dimension) {
-        var shape = ShelterPlan.create(ORIGIN, 5, 5, 3, PLOT).ok().toOptional().orElseThrow();
+        return approved(order, worker, dimension, 0);
+    }
+
+    private static ShelterPlacementJournal.SavedPlan approved(long order, long worker, NamespacedId dimension,
+            int offsetX) {
+        var origin = new BlockPoint(ORIGIN.x() + offsetX, ORIGIN.y(), ORIGIN.z());
+        var plot = new Cuboid(origin, new BlockPoint(origin.x() + 4, 68, 12));
+        var shape = ShelterPlan.create(origin, 5, 5, 3, plot).ok().toOptional().orElseThrow();
         var preference = new MaterializedShelter.Preference(STONE, Set.of());
         var tags = Set.of(
                 new NamespacedId("livingrealms", "construction/floor"),
@@ -47,10 +54,19 @@ final class ShelterSiteClaimsTest {
     }
 
     private static ShelterBuildSite.Schedule schedule() {
-        var model = approved(1, 101, DIMENSION).requirements().plan();
-        var schedule = ShelterBuildSite.planWithSupports(model, SITE, REFUGE, 512,
+        return schedule(0);
+    }
+
+    private static ShelterBuildSite.Schedule schedule(int offsetX) {
+        var site = new Cuboid(new BlockPoint(SITE.min().x() + offsetX, SITE.min().y(), SITE.min().z()),
+                new BlockPoint(SITE.max().x() + offsetX, SITE.max().y(), SITE.max().z()));
+        var refuge = new BlockPoint(REFUGE.x() + offsetX, REFUGE.y(), REFUGE.z());
+        var plot = new Cuboid(new BlockPoint(PLOT.min().x() + offsetX, PLOT.min().y(), PLOT.min().z()),
+                new BlockPoint(PLOT.max().x() + offsetX, PLOT.max().y(), PLOT.max().z()));
+        var model = approved(1, 101, DIMENSION, offsetX).requirements().plan();
+        var schedule = ShelterBuildSite.planWithSupports(model, site, refuge, 512,
                 new MemoryBudget(512_000), COBBLE::equals,
-                point -> point.y() <= 63 || (point.y() == 64 && !PLOT.contains(point))
+                point -> point.y() <= 63 || (point.y() == 64 && !plot.contains(point))
                         ? SOLID_SUPPORT : OPEN,
                 List.of(), 0);
         return schedule.ok().toOptional().orElseThrow();
@@ -64,6 +80,10 @@ final class ShelterSiteClaimsTest {
         var first = approved(1, 101, DIMENSION);
         var second = approved(2, 102, DIMENSION);
         var otherDimension = approved(3, 103, new NamespacedId("minecraft", "the_nether"));
+        var disjointSameDimension = approved(4, 104, DIMENSION, 20);
+        var disjointSite = new Cuboid(new BlockPoint(SITE.min().x() + 20, SITE.min().y(), SITE.min().z()),
+                new BlockPoint(SITE.max().x() + 20, SITE.max().y(), SITE.max().z()));
+        var disjointRefuge = new BlockPoint(REFUGE.x() + 20, REFUGE.y(), REFUGE.z());
 
         assertTrue(claims.reserve(first, SITE, REFUGE, schedule).isOk());
         assertTrue(claims.reserve(second, SITE, REFUGE, schedule)
@@ -71,5 +91,8 @@ final class ShelterSiteClaimsTest {
 
         // Identical coordinates in another dimension are independent sites.
         assertTrue(claims.reserve(otherDimension, SITE, REFUGE, schedule).isOk());
+
+        // A non-overlapping site in the same dimension is also admitted.
+        assertTrue(claims.reserve(disjointSameDimension, disjointSite, disjointRefuge, schedule(20)).isOk());
     }
 }
