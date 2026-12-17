@@ -46,6 +46,32 @@ final class MinecraftWorkCargoTest {
     }
 
     @Test
+    void roomHonorsSlotInsertionRulesAndContainerStackLimit() {
+        var restricted = new SimpleContainer(1) {
+            @Override
+            public boolean canPlaceItem(int slot, ItemStack stack) {
+                return false;
+            }
+        };
+        assertFalse(MinecraftWorkCargo.room(restricted, new ItemStack(Items.OAK_LOG, 1)));
+
+        var limited = new SimpleContainer(1) {
+            @Override
+            public int getMaxStackSize() {
+                return 2;
+            }
+        };
+        assertFalse(MinecraftWorkCargo.room(limited, new ItemStack(Items.OAK_LOG, 3)));
+        var twoSlots = new SimpleContainer(2) {
+            @Override
+            public int getMaxStackSize() {
+                return 2;
+            }
+        };
+        assertTrue(MinecraftWorkCargo.room(twoSlots, new ItemStack(Items.OAK_LOG, 3)));
+    }
+
+    @Test
     void unavailableStorageNeverClaimsCapacity() {
         assertFalse(MinecraftWorkCargo.room(null, new ItemStack(Items.OAK_LOG, 1)));
     }
