@@ -49,6 +49,18 @@ final class MinecraftVanillaRecipes {
         return level.recipeAccess().byKey(key);
     }
 
+    /** Re-resolve against the live datapack/mod recipe manager before committing a queued job. */
+    static <T extends AbstractCookingRecipe> boolean current(ServerLevel level, RecipeType<T> type,
+            ItemStack offered, CookingPlan approved) {
+        if (approved == null) return false;
+        return cooking(level, type, offered).filter(fresh ->
+                fresh.recipe().equals(approved.recipe())
+                        && ItemStack.matches(fresh.input(), approved.input())
+                        && ItemStack.matches(fresh.output(), approved.output())
+                        && fresh.cookingTime() == approved.cookingTime()
+                        && Float.compare(fresh.experience(), approved.experience()) == 0).isPresent();
+    }
+
     static <T extends AbstractCookingRecipe> Optional<CookingPlan> cooking(
             ServerLevel level, RecipeType<T> type, ItemStack offered) {
         if (offered == null || offered.isEmpty()) return Optional.empty();
