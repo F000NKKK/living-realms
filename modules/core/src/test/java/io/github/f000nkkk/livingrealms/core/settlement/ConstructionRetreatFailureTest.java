@@ -164,4 +164,45 @@ final class ConstructionRetreatFailureTest {
         }
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void openEndpointsAloneNeverAuthorizeAnIncompleteTerrainSnapshot() {
+        var clock = new AtomicLong();
+        var budget = new MemoryBudget(4096);
+        try (var snapshot = ConstructionRetreatSnapshot.start(AREA, START, GOAL, 1, budget,
+                clock::get).toOptional().orElseThrow()) {
+            assertFalse(snapshot.capture(point -> {
+                if (point.equals(GOAL)) clock.set(1_000_000L);
+                return true;
+            }));
+            assertTrue(snapshot.hasWalkableEndpoints());
+            long admission = budget.reservedBytes();
+            assertEquals(List.of(), snapshot.solve());
+            assertEquals(admission, budget.peakBytes());
+            assertTrue(snapshot.capture(point -> true));
+            assertEquals(List.of(START, new BlockPoint(1, 1, 0), GOAL), snapshot.solve());
+            assertEquals(admission, budget.reservedBytes());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void blockedEndpointsRefuseWorkerAdmissionWithoutReadingClockOrAllocatingScratch() {
+        for (var blocked : List.of(START, GOAL)) {
+            var budget = new MemoryBudget(4096);
+            var forbidClock = new java.util.concurrent.atomic.AtomicBoolean();
+            try (var snapshot = ConstructionRetreatSnapshot.start(AREA, START, GOAL, 1, budget,
+                    () -> {
+                        assertFalse(forbidClock.get(), "terminal endpoint must precede worker deadline");
+                        return 0L;
+                    }).toOptional().orElseThrow()) {
+                assertTrue(snapshot.capture(point -> !point.equals(blocked)));
+                long admission = budget.reservedBytes();
+                forbidClock.set(true);
+                assertEquals(List.of(), snapshot.solve());
+                assertEquals(admission, budget.peakBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }

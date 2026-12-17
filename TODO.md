@@ -23,6 +23,8 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: independent builder travel
 
+- [x] Make terminal endpoint rejection precede full-capture/deadline checks in the detached retreat solver; preserve all three guards and refuse worker scratch on blocked or incomplete terrain. Add deterministic partial-capture and blocked-endpoint regressions. CI 50053216946 reported one remaining branch in ConstructionRetreatSnapshot; new verification pending. No quality gate relaxation.
+
 - [x] Add transport journal regressions for changed expected publication bytes, malformed admission headers and invalid record lengths. Targets exact missed paths in CI 50053216946; all seven other jobs passed there, retreat snapshot has one remaining missed branch. New CI verification pending, full gates remain open. No production changes or quality gate relaxation.
 
 - [x] Add transport coordinator regressions for native handoff refusal/acceptance, unavailable rest backoff, interruption retry, reporting failures, invalid ticket/berth admission and foreign owner access. Targets CI 50052431661 missed branches; new CI verification pending, full gates remain open. No production changes or quality gate relaxation.

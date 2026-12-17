@@ -158,7 +158,8 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
     /** Worker only. No server, entity, callback, or mutable world handle crosses the thread boundary. */
     public List<BlockPoint> solve() {
         int origin = index(start), target = index(refuge);
-        if (captured != open.length || expired() || !hasWalkableEndpoints()) return List.of();
+        // Endpoint rejection is terminal even when the remaining terrain was never captured.
+        if (!hasWalkableEndpoints() || captured != open.length || expired()) return List.of();
         var held = budget.reserve((long) open.length * (Integer.BYTES + Byte.BYTES) + 2048).ok().toOptional();
         if (held.isEmpty()) return List.of();
         try (var scratch = held.orElseThrow()) {
