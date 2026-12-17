@@ -5,7 +5,10 @@ import java.util.function.Function;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
@@ -47,6 +50,20 @@ final class MinecraftVanillaRecipes {
     static Optional<RecipeHolder<?>> byKey(ServerLevel level, ResourceKey<Recipe<?>> key) {
         if (level == null || key == null) return Optional.empty();
         return level.recipeAccess().byKey(key);
+    }
+
+    /** Select a crafting recipe by its native input and requested product, never by a hard-coded recipe id. */
+    static Optional<ItemStack> crafting(ServerLevel level, CraftingInput input, Item expected, int count) {
+        if (level == null || input == null || input.isEmpty() || expected == null || count <= 0) {
+            return Optional.empty();
+        }
+        return find(level, RecipeType.CRAFTING, input)
+                .filter(holder -> holder.value().matches(input, level))
+                .filter(holder -> holder.value().getRemainingItems(input).stream().allMatch(ItemStack::isEmpty))
+                .map(holder -> holder.value().assemble(input))
+                .filter(stack -> !stack.isEmpty() && stack.is(expected) && stack.getCount() == count
+                        && stack.getComponentsPatch().isEmpty())
+                .map(ItemStack::copy);
     }
 
     /** Re-resolve against the live datapack/mod recipe manager before committing a queued job. */
