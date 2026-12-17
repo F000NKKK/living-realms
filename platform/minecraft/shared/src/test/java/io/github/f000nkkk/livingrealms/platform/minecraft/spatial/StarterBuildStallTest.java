@@ -273,4 +273,22 @@ class StarterBuildStallTest {
         assertTrue(gate.alternateWitness(current, point -> { throw new AssertionError(); },
                 point -> { throw new AssertionError(); }).isEmpty());
     }
+
+    @Test
+    void leaseRenewalRequiresEligibilityNeverShortensAndSaturatesAtLongLimit() {
+        assertEquals(500L, StarterBuildStall.extendLease(500L, 900L, 100L, false),
+                "an invalid quarry or satisfied demand must not renew the order");
+        assertEquals(1_000L, StarterBuildStall.extendLease(500L, 900L, 100L, true));
+        assertEquals(1_500L, StarterBuildStall.extendLease(1_500L, 900L, 100L, true),
+                "a renewal cannot shorten an already longer lease");
+        assertEquals(Long.MAX_VALUE,
+                StarterBuildStall.extendLease(0L, Long.MAX_VALUE - 5L, 10L, true),
+                "monotonic tick arithmetic must not wrap into an immediately expired lease");
+        assertEquals(Long.MAX_VALUE,
+                StarterBuildStall.extendLease(Long.MAX_VALUE - 1L, Long.MAX_VALUE, 100L, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> StarterBuildStall.extendLease(0L, 0L, 0L, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> StarterBuildStall.extendLease(0L, 0L, -1L, true));
+    }
 }
