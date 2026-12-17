@@ -24,6 +24,7 @@ final class MinecraftStarterTools {
     private static final Identifier STICKS = Identifier.withDefaultNamespace("stick");
     private static final Identifier WOODEN_PICKAXE = Identifier.withDefaultNamespace("wooden_pickaxe");
     private static final Identifier STONE_PICKAXE = Identifier.withDefaultNamespace("stone_pickaxe");
+    private static final Identifier IRON_PICKAXE = Identifier.withDefaultNamespace("iron_pickaxe");
     private static final int PLANKS_FOR_STICKS = 2;
     private static final int HEAD_ITEMS = 3;
     private static final int STICKS_FOR_PICKAXE = 2;
@@ -32,7 +33,7 @@ final class MinecraftStarterTools {
 
     record Output(ItemStack pickaxe, ItemStack planks, ItemStack sticks) {}
     record Slot(int index, ItemStack before, ItemStack after) {}
-    enum Tier { WOODEN, STONE }
+    enum Tier { WOODEN, STONE, IRON }
     record Plan(Tier tier, List<Slot> slots) {}
 
     private MinecraftStarterTools() {}
@@ -65,10 +66,12 @@ final class MinecraftStarterTools {
     }
 
     static Option<Output> vanilla(ServerLevel world, Tier tier) {
-        if (tier == Tier.STONE) {
-            var result = pickaxe(world, STONE_PICKAXE, Items.STONE_PICKAXE,
-                    new ItemStack(Items.COBBLESTONE), new ItemStack(Items.STICK));
-            return result.map(pick -> new Output(pick, ItemStack.EMPTY, ItemStack.EMPTY));
+        if (tier == Tier.STONE || tier == Tier.IRON) {
+            var head = tier == Tier.STONE ? Items.COBBLESTONE : Items.IRON_INGOT;
+            var recipe = tier == Tier.STONE ? STONE_PICKAXE : IRON_PICKAXE;
+            var result = tier == Tier.STONE ? Items.STONE_PICKAXE : Items.IRON_PICKAXE;
+            var pick = pickaxe(world, recipe, result, new ItemStack(head), new ItemStack(Items.STICK));
+            return pick.map(value -> new Output(value, ItemStack.EMPTY, ItemStack.EMPTY));
         }
         var plankBatch = MinecraftStarterCraft.vanilla(world, PLANKS,
                 CraftingInput.of(1, 1, List.of(new ItemStack(Items.OAK_LOG))), Items.OAK_PLANKS, 4);
@@ -96,8 +99,13 @@ final class MinecraftStarterTools {
     static Option<Plan> plan(Container stock, Output result, Tier tier) {
         var current = NonNullList.withSize(stock.getContainerSize(), ItemStack.EMPTY);
         for (int i = 0; i < current.size(); i++) current.set(i, stock.getItem(i).copy());
-        boolean ingredients = tier == Tier.WOODEN ? take(current, Items.OAK_LOG, LOGS)
-                : take(current, Items.COBBLESTONE, HEAD_ITEMS) && take(current, Items.STICK, STICKS_FOR_PICKAXE);
+        boolean ingredients = switch (tier) {
+            case WOODEN -> take(current, Items.OAK_LOG, LOGS);
+            case STONE -> take(current, Items.COBBLESTONE, HEAD_ITEMS)
+                    && take(current, Items.STICK, STICKS_FOR_PICKAXE);
+            case IRON -> take(current, Items.IRON_INGOT, HEAD_ITEMS)
+                    && take(current, Items.STICK, STICKS_FOR_PICKAXE);
+        };
         if (!ingredients || !store(current, result.planks()) || !store(current, result.sticks())
                 || !store(current, result.pickaxe())) return none();
         var changed = new ArrayList<Slot>(6);
