@@ -1287,3 +1287,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Verify iron ingots pass the same bounded ordinary-cargo admission and stock-capacity checks as raw iron; reject oversized and custom-named stacks. Direct commit `314b135`; CI pending.
 
 - [x] Extend the existing vanilla-recipe starter tool planner with an iron-pickaxe tier. It plans an atomic debit of three ordinary iron ingots and two sticks, preserves unrelated raw iron/cobblestone, and rejects stale stock before publication. Added a regression for exact slot changes and stale ingredient detection. Direct commits `4f70494` and `5e38e15`; automatic furnace production and in-game verification remain open; CI pending.
+
+- [x] Make starter-tool crafting allocation respect the destination container's stack limit as well as each output item's own stack size. This prevents a planned craft from overfilling restricted-capacity stock slots; added tests for successful multi-slot allocation and insufficient capacity. Direct commits `1a911c6`, `ca76e2c`, `a9268aa`; CI pending.
