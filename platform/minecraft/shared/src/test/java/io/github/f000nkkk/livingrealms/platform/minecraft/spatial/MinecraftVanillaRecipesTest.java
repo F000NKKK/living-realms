@@ -11,8 +11,11 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.Recipe;
+import net.minecraft.world.item.crafting.BrewingInput;
+import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.item.crafting.SmithingRecipeInput;
 import net.minecraft.world.item.crafting.SmeltingRecipe;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
 import org.junit.jupiter.api.BeforeAll;
@@ -68,6 +71,22 @@ final class MinecraftVanillaRecipesTest {
                 new ItemStack(Items.RAW_IRON)).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING, ItemStack.EMPTY).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING, null).isEmpty());
+    }
+
+    @Test
+    void nativeRecipeTypesAndInputShapesShareTheSameLookupContract() {
+        var single = new SingleRecipeInput(new ItemStack(Items.RAW_IRON));
+        assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.CRAFTING,
+                CraftingInput.of(1, 1, java.util.List.of(new ItemStack(Items.OAK_LOG)))).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.STONECUTTING, single).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.SMITHING,
+                new SmithingRecipeInput(ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY)).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.BREWING,
+                new BrewingInput(new ItemStack(Items.POTION), new ItemStack(Items.NETHER_WART))).isEmpty());
+
+        assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.BLASTING, single.item()).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMOKING, single.item()).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.CAMPFIRE_COOKING, single.item()).isEmpty());
     }
 
     @Test
