@@ -647,7 +647,7 @@ public final class MinecraftRealmZones {
 
         /** Keep an accepted order alive while its authorized quarry still owes materials. */
         void renewForSupply(long now) {
-            expires = Math.max(expires, now + SHELTER_BUILD_TICKS);
+            expires = StarterBuildStall.extendLease(expires, now, SHELTER_BUILD_TICKS, true);
         }
 
         void releaseRetreatScan() {
