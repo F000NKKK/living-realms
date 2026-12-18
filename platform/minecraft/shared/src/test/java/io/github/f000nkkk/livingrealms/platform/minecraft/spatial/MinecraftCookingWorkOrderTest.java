@@ -3,6 +3,9 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.util.function.Predicate;
 
 import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -18,6 +21,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class MinecraftCookingWorkOrderTest {
     private static final Predicate<ItemStack> FUEL = stack -> stack.is(Items.COAL) || stack.is(Items.CHARCOAL);
+
+    private static ItemStack stack(net.minecraft.world.item.Item item, int count) {
+        return new ItemStack(Holder.direct(item, DataComponentMap.builder()
+                .set(DataComponents.MAX_STACK_SIZE, 64).build()), count);
+    }
 
     @BeforeAll
     static void bootstrap() {
