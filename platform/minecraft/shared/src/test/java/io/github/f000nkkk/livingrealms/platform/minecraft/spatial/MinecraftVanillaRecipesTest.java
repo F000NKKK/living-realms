@@ -40,7 +40,7 @@ final class MinecraftVanillaRecipesTest {
 
     @Test
     void genericLookupDelegatesNativeInputToTheProvidedRecipeAccess() {
-        var input = new SingleRecipeInput(new ItemStack(Items.OAK_LOG));
+        var input = new SingleRecipeInput(stack(Items.OAK_LOG, 1));
         var queried = new AtomicBoolean();
         Optional<RecipeHolder<SmeltingRecipe>> result = MinecraftVanillaRecipes.find(input, candidate -> {
             queried.set(candidate == input);
@@ -62,13 +62,13 @@ final class MinecraftVanillaRecipesTest {
 
         assertTrue(MinecraftVanillaRecipes.find((SingleRecipeInput) null, resolver).isEmpty());
         assertTrue(MinecraftVanillaRecipes.find(new SingleRecipeInput(ItemStack.EMPTY), resolver).isEmpty());
-        assertTrue(MinecraftVanillaRecipes.find(new SingleRecipeInput(new ItemStack(Items.OAK_LOG)), null).isEmpty());
+        assertTrue(MinecraftVanillaRecipes.find(new SingleRecipeInput(stack(Items.OAK_LOG, 1)), null).isEmpty());
         assertFalse(queried.get());
     }
 
     @Test
     void worldLookupsFailClosedWithoutAWorldAndDoNotInventRecipes() {
-        var input = new SingleRecipeInput(new ItemStack(Items.RAW_IRON));
+        var input = new SingleRecipeInput(stack(Items.RAW_IRON, 1));
         assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.SMELTING, input).isEmpty());
 
         ResourceKey<Recipe<?>> key = ResourceKey.create(Registries.RECIPE,
@@ -76,36 +76,36 @@ final class MinecraftVanillaRecipesTest {
         assertTrue(MinecraftVanillaRecipes.byKey(null, key).isEmpty());
         assertTrue(MinecraftVanillaRecipes.byKey(null, null).isEmpty());
         assertTrue(MinecraftVanillaRecipes.crafting(null,
-                CraftingInput.of(1, 1, java.util.List.of(new ItemStack(Items.OAK_LOG))),
+                CraftingInput.of(1, 1, java.util.List.of(stack(Items.OAK_LOG, 1))),
                 Items.OAK_PLANKS, 4).isEmpty());
         assertTrue(MinecraftVanillaRecipes.crafting(null,
-                CraftingInput.of(1, 1, java.util.List.of(new ItemStack(Items.OAK_LOG))),
+                CraftingInput.of(1, 1, java.util.List.of(stack(Items.OAK_LOG, 1))),
                 Items.OAK_PLANKS, 0).isEmpty());
         assertTrue(MinecraftVanillaRecipes.crafting(null, null, Items.OAK_PLANKS, 4).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING,
-                new ItemStack(Items.RAW_IRON)).isEmpty());
+                stack(Items.RAW_IRON, 1)).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING, ItemStack.EMPTY).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMELTING, null).isEmpty());
-        var plan = new MinecraftVanillaRecipes.CookingPlan(key, new ItemStack(Items.RAW_IRON),
-                new ItemStack(Items.IRON_INGOT), 200, 0.7f);
+        var plan = new MinecraftVanillaRecipes.CookingPlan(key, stack(Items.RAW_IRON, 1),
+                stack(Items.IRON_INGOT, 1), 200, 0.7f);
         assertFalse(MinecraftVanillaRecipes.current(null, RecipeType.SMELTING,
-                new ItemStack(Items.RAW_IRON), plan));
+                stack(Items.RAW_IRON, 1), plan));
         assertFalse(MinecraftVanillaRecipes.current(null, RecipeType.BLASTING,
-                new ItemStack(Items.RAW_IRON), plan));
+                stack(Items.RAW_IRON, 1), plan));
         assertFalse(MinecraftVanillaRecipes.current(null, RecipeType.SMELTING,
-                new ItemStack(Items.RAW_IRON), null));
+                stack(Items.RAW_IRON, 1), null));
     }
 
     @Test
     void nativeRecipeTypesAndInputShapesShareTheSameLookupContract() {
-        var single = new SingleRecipeInput(new ItemStack(Items.RAW_IRON));
+        var single = new SingleRecipeInput(stack(Items.RAW_IRON, 1));
         assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.CRAFTING,
-                CraftingInput.of(1, 1, java.util.List.of(new ItemStack(Items.OAK_LOG)))).isEmpty());
+                CraftingInput.of(1, 1, java.util.List.of(stack(Items.OAK_LOG, 1)))).isEmpty());
         assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.STONECUTTING, single).isEmpty());
         assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.SMITHING,
                 new SmithingRecipeInput(ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY)).isEmpty());
         assertTrue(MinecraftVanillaRecipes.find(null, RecipeType.BREWING,
-                new BrewingInput(new ItemStack(Items.POTION), new ItemStack(Items.NETHER_WART))).isEmpty());
+                new BrewingInput(stack(Items.POTION, 1), stack(Items.NETHER_WART, 1))).isEmpty());
 
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.BLASTING, single.item()).isEmpty());
         assertTrue(MinecraftVanillaRecipes.cooking(null, RecipeType.SMOKING, single.item()).isEmpty());
@@ -116,8 +116,8 @@ final class MinecraftVanillaRecipesTest {
     void cookingPlanOwnsDefensiveInputAndOutputSnapshots() {
         ResourceKey<Recipe<?>> key = ResourceKey.create(Registries.RECIPE,
                 Identifier.withDefaultNamespace("minecraft_test_smelting"));
-        var input = new ItemStack(Items.RAW_IRON);
-        var output = new ItemStack(Items.IRON_INGOT);
+        var input = stack(Items.RAW_IRON, 1);
+        var output = stack(Items.IRON_INGOT, 1);
         var plan = new MinecraftVanillaRecipes.CookingPlan(key, input, output, 200, 0.7f);
 
         input.setCount(4);
