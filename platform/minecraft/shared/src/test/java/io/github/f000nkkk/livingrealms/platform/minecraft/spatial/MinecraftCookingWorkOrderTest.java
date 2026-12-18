@@ -36,8 +36,8 @@ final class MinecraftCookingWorkOrderTest {
     private static MinecraftVanillaRecipes.CookingPlan recipe() {
         ResourceKey<Recipe<?>> key = ResourceKey.create(Registries.RECIPE,
                 Identifier.withDefaultNamespace("livingrealms_test_cooking"));
-        return new MinecraftVanillaRecipes.CookingPlan(key, new ItemStack(Items.RAW_IRON),
-                new ItemStack(Items.IRON_INGOT), 200, 0.7f);
+        return new MinecraftVanillaRecipes.CookingPlan(key, stack(Items.RAW_IRON, 1),
+                stack(Items.IRON_INGOT, 1), 200, 0.7f);
     }
 
     private static SimpleContainer station() {
@@ -51,7 +51,7 @@ final class MinecraftCookingWorkOrderTest {
     @Test
     void plansInputAndFuelWithoutMutatingTheNativeStation() {
         var station = station();
-        var approved = plan(station, new ItemStack(Items.COAL, 4), false);
+        var approved = plan(station, stack(Items.COAL, 4), false);
 
         assertNotNull(approved);
         assertEquals(2, approved.slots().size());
@@ -81,7 +81,7 @@ final class MinecraftCookingWorkOrderTest {
     @Test
     void existingValidFuelIsReusedWithoutAddingAnotherStack() {
         var station = station();
-        station.setItem(1, new ItemStack(Items.CHARCOAL, 3));
+        station.setItem(1, stack(Items.CHARCOAL, 3));
 
         var approved = plan(station, ItemStack.EMPTY, false);
 
@@ -93,27 +93,27 @@ final class MinecraftCookingWorkOrderTest {
     @Test
     void refusesInvalidFuelOccupiedFuelSlotAndIncompatibleInputs() {
         var station = station();
-        assertNull(plan(station, new ItemStack(Items.STICK), false));
+        assertNull(plan(station, stack(Items.STICK, 1), false));
 
-        station.setItem(1, new ItemStack(Items.STICK));
-        assertNull(plan(station, new ItemStack(Items.COAL), false));
+        station.setItem(1, stack(Items.STICK, 1));
+        assertNull(plan(station, stack(Items.COAL, 1), false));
 
         station.setItem(1, ItemStack.EMPTY);
-        station.setItem(0, new ItemStack(Items.RAW_GOLD));
-        assertNull(plan(station, new ItemStack(Items.COAL), false));
+        station.setItem(0, stack(Items.RAW_GOLD, 1));
+        assertNull(plan(station, stack(Items.COAL, 1), false));
     }
 
     @Test
     void refusesOutputCollisionOrOverflowBeforeTakingIngredients() {
         var station = station();
-        station.setItem(2, new ItemStack(Items.GOLD_INGOT));
-        assertNull(plan(station, new ItemStack(Items.COAL), false));
+        station.setItem(2, stack(Items.GOLD_INGOT, 1));
+        assertNull(plan(station, stack(Items.COAL, 1), false));
 
-        station.setItem(2, new ItemStack(Items.IRON_INGOT, 64));
-        assertNull(plan(station, new ItemStack(Items.COAL), false));
+        station.setItem(2, stack(Items.IRON_INGOT, 64));
+        assertNull(plan(station, stack(Items.COAL, 1), false));
 
-        station.setItem(2, new ItemStack(Items.IRON_INGOT, 63));
-        assertNotNull(plan(station, new ItemStack(Items.COAL), false));
+        station.setItem(2, stack(Items.IRON_INGOT, 63));
+        assertNotNull(plan(station, stack(Items.COAL, 1), false));
         assertEquals(63, station.getItem(2).getCount());
     }
 
@@ -121,39 +121,39 @@ final class MinecraftCookingWorkOrderTest {
     void rejectsAliasedOrOutOfRangeSlotsAndOversizedFuel() {
         var station = station();
         assertNull(MinecraftCookingWorkOrder.plan(station, 0, 0, 2, recipe(),
-                new ItemStack(Items.COAL), false, FUEL));
+                stack(Items.COAL, 1), false, FUEL));
         assertNull(MinecraftCookingWorkOrder.plan(station, 0, 1, 3, recipe(),
-                new ItemStack(Items.COAL), false, FUEL));
-        assertNull(plan(station, new ItemStack(Items.COAL, 65), false));
+                stack(Items.COAL, 1), false, FUEL));
+        assertNull(plan(station, stack(Items.COAL, 65), false));
     }
 
     @Test
     void revalidationRejectsAnyInputFuelOrOutputSlotChange() {
         var station = station();
-        var approved = plan(station, new ItemStack(Items.COAL, 4), false);
+        var approved = plan(station, stack(Items.COAL, 4), false);
         assertNotNull(approved);
         assertTrue(MinecraftCookingWorkOrder.current(station, approved,
-                new ItemStack(Items.COAL, 4), false, FUEL));
+                stack(Items.COAL, 4), false, FUEL));
 
-        station.setItem(2, new ItemStack(Items.IRON_INGOT));
+        station.setItem(2, stack(Items.IRON_INGOT, 1));
         assertFalse(MinecraftCookingWorkOrder.current(station, approved,
-                new ItemStack(Items.COAL, 4), false, FUEL));
+                stack(Items.COAL, 4), false, FUEL));
 
         station.setItem(2, ItemStack.EMPTY);
-        station.setItem(1, new ItemStack(Items.CHARCOAL));
+        station.setItem(1, stack(Items.CHARCOAL, 1));
         assertFalse(MinecraftCookingWorkOrder.current(station, approved,
-                new ItemStack(Items.COAL, 4), false, FUEL));
+                stack(Items.COAL, 4), false, FUEL));
 
         station.setItem(1, ItemStack.EMPTY);
-        station.setItem(0, new ItemStack(Items.RAW_GOLD));
+        station.setItem(0, stack(Items.RAW_GOLD, 1));
         assertFalse(MinecraftCookingWorkOrder.current(station, approved,
-                new ItemStack(Items.COAL, 4), false, FUEL));
+                stack(Items.COAL, 4), false, FUEL));
     }
 
     @Test
     void fuelPolicyCannotMutateStationOrOfferedStacks() {
         var station = station();
-        var offered = new ItemStack(Items.COAL, 4);
+        var offered = stack(Items.COAL, 4);
         Predicate<ItemStack> destructivePolicy = stack -> {
             stack.setCount(0);
             return true;
@@ -171,8 +171,8 @@ final class MinecraftCookingWorkOrderTest {
 
     @Test
     void approvedSlotSnapshotsAreDefensive() {
-        var before = new ItemStack(Items.RAW_IRON);
-        var after = new ItemStack(Items.RAW_IRON, 2);
+        var before = stack(Items.RAW_IRON, 1);
+        var after = stack(Items.RAW_IRON, 2);
         var slot = new MinecraftCookingWorkOrder.Slot(0, before, after);
         before.setCount(8);
         after.setCount(9);
