@@ -98,9 +98,22 @@ final class MinecraftWorkCargoTest {
 
         var named = new ItemStack(Items.IRON_INGOT, 1);
         named.set(DataComponents.CUSTOM_NAME, Component.literal("bound output"));
-        assertFalse(MinecraftWorkCargo.recipeOutput(named));
+        assertTrue(MinecraftWorkCargo.recipeOutput(named));
         assertFalse(MinecraftWorkCargo.recipeOutput(new ItemStack(Items.IRON_INGOT, 65)));
         assertFalse(MinecraftWorkCargo.recipeOutput(ItemStack.EMPTY));
+    }
+
+    @Test
+    void recipeOutputStoragePreservesExactComponentsAndUsesNativeCapacity() {
+        var named = new ItemStack(Items.IRON_INGOT, 1);
+        named.set(DataComponents.CUSTOM_NAME, Component.literal("crafted ingot"));
+        assertTrue(MinecraftWorkCargo.recipeOutput(named));
+        assertTrue(MinecraftWorkCargo.recipeOutputRoom(new SimpleContainer(1), named));
+
+        var different = new ItemStack(Items.IRON_INGOT, 64);
+        different.set(DataComponents.CUSTOM_NAME, Component.literal("other ingot"));
+        assertFalse(MinecraftWorkCargo.recipeOutputRoom(new SimpleContainer(different), named));
+        assertFalse(MinecraftWorkCargo.recipeOutputRoom(null, named));
     }
 
     @Test
