@@ -17,9 +17,39 @@ public final class MinecraftWorkCargo {
                 || ordinary(stack, net.minecraft.world.item.Items.BREAD, 1);
     }
 
+    /** Existing resource-job recovery policy; deliberately narrower than recipe-output transport. */
     public static boolean recoverable(ItemStack stack) {
-        return food(stack) || (!stack.isEmpty() && stack.getCount() <= stack.getMaxStackSize()
-                && stack.getComponentsPatch().isEmpty());
+        if (stack == null || stack.isEmpty() || !stack.getComponentsPatch().isEmpty()
+                || stack.getCount() > 5) return false;
+        return food(stack) || stack.is(net.minecraft.world.item.Items.OAK_LOG)
+                || stack.is(net.minecraft.world.item.Items.COBBLESTONE)
+                || stack.is(net.minecraft.world.item.Items.COAL)
+                || stack.is(net.minecraft.world.item.Items.RAW_IRON)
+                || stack.is(net.minecraft.world.item.Items.IRON_INGOT);
+    }
+
+    /** Generic unmodified product admission for recipe-driven production, independent of legacy job policy. */
+    static boolean recipeOutput(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && stack.getCount() <= stack.getMaxStackSize()
+                && stack.getComponentsPatch().isEmpty();
+    }
+
+    static boolean recipeOutputRoom(Container stock, ItemStack output) {
+        if (stock == null || !recipeOutput(output)) return false;
+        int remaining = output.getCount();
+        for (int i = 0; i < stock.getContainerSize(); i++) {
+            if (!stock.canPlaceItem(i, output)) continue;
+            var present = stock.getItem(i);
+            if (present.isEmpty()) {
+                remaining -= Math.min(stock.getMaxStackSize(), output.getMaxStackSize());
+            } else if (ItemStack.isSameItemSameComponents(present, output)) {
+                int limit = Math.min(stock.getMaxStackSize(),
+                        Math.min(present.getMaxStackSize(), output.getMaxStackSize()));
+                remaining -= Math.max(0, limit - present.getCount());
+            }
+            if (remaining <= 0) return true;
+        }
+        return false;
     }
 
     /** Exact single-slot pickup, shared by jobs that carry ordinary persisted resources.
