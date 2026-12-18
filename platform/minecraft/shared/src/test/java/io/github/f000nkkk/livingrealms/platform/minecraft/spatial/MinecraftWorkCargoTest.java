@@ -91,16 +91,16 @@ final class MinecraftWorkCargoTest {
 
     @Test
     void ordinaryRecipeProductsAcceptTheirFullNativeStackLimitButRejectOverflow() {
-        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.GOLD_INGOT, 2)));
-        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.DIAMOND, 1)));
-        assertTrue(MinecraftWorkCargo.recoverable(new ItemStack(Items.IRON_INGOT, 64)));
-        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.IRON_INGOT, 65)));
+        assertTrue(MinecraftWorkCargo.recipeOutput(new ItemStack(Items.GOLD_INGOT, 2)));
+        assertTrue(MinecraftWorkCargo.recipeOutput(new ItemStack(Items.DIAMOND, 1)));
+        assertTrue(MinecraftWorkCargo.recipeOutput(new ItemStack(Items.IRON_INGOT, 64)));
+        assertFalse(MinecraftWorkCargo.recipeOutput(new ItemStack(Items.IRON_INGOT, 65)));
 
         var named = new ItemStack(Items.IRON_INGOT, 1);
         named.set(DataComponents.CUSTOM_NAME, Component.literal("bound output"));
-        assertFalse(MinecraftWorkCargo.recoverable(named));
-        assertFalse(MinecraftWorkCargo.recoverable(new ItemStack(Items.IRON_INGOT, 65)));
-        assertFalse(MinecraftWorkCargo.recoverable(ItemStack.EMPTY));
+        assertFalse(MinecraftWorkCargo.recipeOutput(named));
+        assertFalse(MinecraftWorkCargo.recipeOutput(new ItemStack(Items.IRON_INGOT, 65)));
+        assertFalse(MinecraftWorkCargo.recipeOutput(ItemStack.EMPTY));
     }
 
     @Test
