@@ -104,6 +104,22 @@ final class MinecraftWorkCargoTest {
     }
 
     @Test
+    void recipeOutputPickupPreservesComponentsAndNeverDuplicatesStock() {
+        var named = new ItemStack(Items.DIAMOND, 3);
+        named.set(DataComponents.CUSTOM_NAME, Component.literal("crafted diamond"));
+        var stock = new SimpleContainer(named);
+        var carrier = new SimpleContainer(1);
+
+        assertTrue(MinecraftWorkCargo.pickupRecipeOutput(stock, 0, named.copy(), 2, carrier));
+        assertEquals(1, stock.getItem(0).getCount());
+        assertEquals(2, carrier.getItem(0).getCount());
+        assertEquals(Component.literal("crafted diamond"),
+                carrier.getItem(0).get(DataComponents.CUSTOM_NAME));
+        assertFalse(MinecraftWorkCargo.pickupRecipeOutput(stock, 0, named, 2, new SimpleContainer(1)));
+        assertEquals(1, stock.getItem(0).getCount());
+    }
+
+    @Test
     void recipeOutputStoragePreservesExactComponentsAndUsesNativeCapacity() {
         var named = new ItemStack(Items.IRON_INGOT, 1);
         named.set(DataComponents.CUSTOM_NAME, Component.literal("crafted ingot"));
