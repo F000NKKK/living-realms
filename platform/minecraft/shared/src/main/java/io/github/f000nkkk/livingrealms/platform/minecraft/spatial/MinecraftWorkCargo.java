@@ -25,7 +25,8 @@ public final class MinecraftWorkCargo {
                 || stack.is(net.minecraft.world.item.Items.COBBLESTONE)
                 || stack.is(net.minecraft.world.item.Items.COAL)
                 || stack.is(net.minecraft.world.item.Items.RAW_IRON)
-                || stack.is(net.minecraft.world.item.Items.IRON_INGOT);
+                || stack.is(net.minecraft.world.item.Items.IRON_INGOT)
+                || ordinary(stack, net.minecraft.world.item.Items.OAK_SAPLING, 1);
     }
 
     /** Generic unmodified product admission for recipe-driven production, independent of legacy job policy. */
