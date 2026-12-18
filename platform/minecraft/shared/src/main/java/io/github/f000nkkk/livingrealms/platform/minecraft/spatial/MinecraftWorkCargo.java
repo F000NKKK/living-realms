@@ -30,8 +30,7 @@ public final class MinecraftWorkCargo {
 
     /** Generic unmodified product admission for recipe-driven production, independent of legacy job policy. */
     static boolean recipeOutput(ItemStack stack) {
-        return stack != null && !stack.isEmpty() && stack.getCount() <= stack.getMaxStackSize()
-                && stack.getComponentsPatch().isEmpty();
+        return stack != null && !stack.isEmpty() && stack.getCount() <= stack.getMaxStackSize();
     }
 
     static boolean recipeOutputRoom(Container stock, ItemStack output) {
