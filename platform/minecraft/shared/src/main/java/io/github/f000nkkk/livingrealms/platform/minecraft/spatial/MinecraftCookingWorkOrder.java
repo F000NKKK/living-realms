@@ -71,30 +71,25 @@ final class MinecraftCookingWorkOrder {
         if (expectedInput.isEmpty() || expectedInput.getCount() != 1 || expectedOutput.isEmpty()
                 || expectedOutput.getCount() > expectedOutput.getMaxStackSize()) return null;
 
-        var nextInput = input.copy();
-        if (input.isEmpty()) {
-            if (!station.canPlaceItem(inputSlot, expectedInput)) return null;
-            nextInput = expectedInput.copy();
-        } else if (ItemStack.isSameItemSameComponents(input, expectedInput)
-                && input.getCount() < Math.min(station.getMaxStackSize(), input.getMaxStackSize())) {
-            nextInput.grow(1);
-        } else {
+        if (!station.canPlaceItem(inputSlot, expectedInput)
+                || input.getCount() >= capacity(station, expectedInput)
+                || (!input.isEmpty() && !ItemStack.isSameItemSameComponents(input, expectedInput))) {
             return null;
         }
+        var nextInput = (input.isEmpty() ? expectedInput : input).copyWithCount(input.getCount() + 1);
 
         var nextFuel = fuel.copy();
         if (!burning && (fuel.isEmpty() || !isFuel.test(fuel.copy()))) {
             if (!fuel.isEmpty() || offeredFuel.isEmpty() || !isFuel.test(offeredFuel.copy())
                     || !station.canPlaceItem(fuelSlot, offeredFuel)) return null;
-            int capacity = Math.min(station.getMaxStackSize(), offeredFuel.getMaxStackSize());
-            if (offeredFuel.getCount() > capacity) return null;
+            if (offeredFuel.getCount() > capacity(station, offeredFuel)) return null;
             nextFuel = offeredFuel.copy();
         }
 
         if (!output.isEmpty() && !ItemStack.isSameItemSameComponents(output, expectedOutput)) return null;
-        int outputCount = output.getCount() + expectedOutput.getCount();
-        int outputLimit = Math.min(station.getMaxStackSize(), expectedOutput.getMaxStackSize());
-        if (outputCount > outputLimit) return null;
+        int outputLimit = capacity(station, expectedOutput);
+        if (expectedOutput.getCount() > outputLimit
+                || output.getCount() > outputLimit - expectedOutput.getCount()) return null;
 
         var guards = List.of(new Slot(inputSlot, input, input), new Slot(fuelSlot, fuel, fuel),
                 new Slot(outputSlot, output, output));
@@ -102,6 +97,10 @@ final class MinecraftCookingWorkOrder {
         if (!ItemStack.matches(input, nextInput)) changes.add(new Slot(inputSlot, input, nextInput));
         if (!ItemStack.matches(fuel, nextFuel)) changes.add(new Slot(fuelSlot, fuel, nextFuel));
         return new Plan(recipe, inputSlot, fuelSlot, outputSlot, guards, changes);
+    }
+
+    private static int capacity(Container station, ItemStack stack) {
+        return Math.min(station.getMaxStackSize(stack), stack.getMaxStackSize());
     }
 
     /** Recheck recipe identity and every affected slot before publishing the load. */

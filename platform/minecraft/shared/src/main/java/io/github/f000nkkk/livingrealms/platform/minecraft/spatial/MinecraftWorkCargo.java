@@ -1,10 +1,11 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.util.function.Predicate;
+
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 /** Owner-thread transfers of the one reserved work stack, shared by resource jobs. */
@@ -29,57 +30,37 @@ public final class MinecraftWorkCargo {
                 || ordinary(stack, net.minecraft.world.item.Items.OAK_SAPLING, 1);
     }
 
-    /** Generic unmodified product admission for recipe-driven production, independent of legacy job policy. */
+    /** Generic product admission for recipe-driven production, independent of legacy job policy. */
     static boolean recipeOutput(ItemStack stack) {
         return stack != null && !stack.isEmpty() && stack.getCount() <= stack.getMaxStackSize();
     }
 
     static boolean recipeOutputRoom(Container stock, ItemStack output) {
-        if (stock == null || !recipeOutput(output)) return false;
-        int remaining = output.getCount();
-        for (int i = 0; i < stock.getContainerSize(); i++) {
-            if (!stock.canPlaceItem(i, output)) continue;
-            var present = stock.getItem(i);
-            if (present.isEmpty()) {
-                remaining -= Math.min(stock.getMaxStackSize(), output.getMaxStackSize());
-            } else if (ItemStack.isSameItemSameComponents(present, output)) {
-                int limit = Math.min(stock.getMaxStackSize(),
-                        Math.min(present.getMaxStackSize(), output.getMaxStackSize()));
-                remaining -= Math.max(0, limit - present.getCount());
-            }
-            if (remaining <= 0) return true;
-        }
-        return false;
+        return recipeOutput(output) && hasRoom(stock, output);
     }
 
     /** Exact pickup for trusted Minecraft recipe outputs, preserving every native data component. */
     static boolean pickupRecipeOutput(Container stock, int index, ItemStack expected, int amount,
             Container carrier) {
+        return pickupExact(stock, index, expected, amount, carrier, MinecraftWorkCargo::recipeOutput);
+    }
+
+    /** Exact single-slot pickup, shared by jobs that carry ordinary persisted resources.
+     * Call only after owner-thread, source and physical arrival checks. */
+    static boolean pickup(Container stock, int index, ItemStack expected, int amount, Container carrier) {
+        return pickupExact(stock, index, expected, amount, carrier, MinecraftWorkCargo::recoverable);
+    }
+
+    private static boolean pickupExact(Container stock, int index, ItemStack expected, int amount,
+            Container carrier, Predicate<ItemStack> accepts) {
         if (stock == null || carrier == null || stock == carrier || carrier.getContainerSize() != 1
                 || !carrier.getItem(0).isEmpty() || index < 0 || index >= stock.getContainerSize()
                 || amount <= 0 || expected == null || expected.isEmpty() || amount > expected.getCount()
                 || expected.getCount() > expected.getMaxStackSize()
                 || !ItemStack.matches(stock.getItem(index), expected)) return false;
         var held = expected.copyWithCount(amount);
-        if (!recipeOutput(held)) return false;
-        var remainder = expected.copy();
-        remainder.shrink(amount);
-        stock.setItem(index, remainder.isEmpty() ? ItemStack.EMPTY : remainder);
-        stock.setChanged();
-        carrier.setItem(0, held);
-        return true;
-    }
-
-    /** Exact single-slot pickup, shared by jobs that carry ordinary persisted resources.
-     * Call only after owner-thread, source and physical arrival checks. */
-    static boolean pickup(Container stock, int index, ItemStack expected, int amount, Container carrier) {
-        if (stock == null || carrier == null || stock == carrier || carrier.getContainerSize() != 1
-                || !carrier.getItem(0).isEmpty() || index < 0 || index >= stock.getContainerSize()
-                || amount <= 0 || expected.isEmpty() || amount > expected.getCount()
-                || expected.getCount() > expected.getMaxStackSize()
-                || !ItemStack.matches(stock.getItem(index), expected)) return false;
-        var held = expected.copyWithCount(amount);
-        if (!recoverable(held)) return false;
+        if (!accepts.test(held) || !carrier.canPlaceItem(0, held)
+                || held.getCount() > carrier.getMaxStackSize(held)) return false;
         var remainder = expected.copy();
         remainder.shrink(amount);
         stock.setItem(index, remainder.isEmpty() ? ItemStack.EMPTY : remainder);
@@ -89,29 +70,48 @@ public final class MinecraftWorkCargo {
     }
 
     static boolean room(Container stock, ItemStack held) {
-        if (stock == null || !recoverable(held)) return false;
-        int remaining = held.getCount();
+        return recoverable(held) && hasRoom(stock, held);
+    }
+
+    private static boolean hasRoom(Container stock, ItemStack incoming) {
+        if (stock == null) return false;
+        int remaining = incoming.getCount();
         for (int i = 0; i < stock.getContainerSize(); i++) {
-            if (!stock.canPlaceItem(i, held)) continue;
-            var current = stock.getItem(i);
-            if (current.isEmpty()) {
-                remaining -= Math.min(held.getMaxStackSize(), stock.getMaxStackSize());
-            } else if (ItemStack.isSameItemSameComponents(current, held)) {
-                int limit = Math.min(current.getMaxStackSize(), stock.getMaxStackSize());
-                remaining -= Math.max(0, limit - current.getCount());
-            }
+            remaining -= freeSpace(stock, i, stock.getItem(i), incoming);
             if (remaining <= 0) return true;
         }
         return false;
     }
 
+    private static int freeSpace(Container stock, int index, ItemStack current, ItemStack incoming) {
+        if (!stock.canPlaceItem(index, incoming)
+                || (!current.isEmpty() && !ItemStack.isSameItemSameComponents(current, incoming))) return 0;
+        int limit = Math.min(stock.getMaxStackSize(incoming), incoming.getMaxStackSize());
+        return Math.max(0, limit - current.getCount());
+    }
+
+    /** Move only what fits, leaving any remainder in the worker's cargo. */
     static int deposit(Container carrier, Container stock) {
+        if (carrier == null || stock == null || carrier == stock || carrier.getContainerSize() == 0) return 0;
         var held = carrier.getItem(0);
         if (held.isEmpty()) return 0;
         int count = held.getCount();
-        var remaining = HopperBlockEntity.addItem(carrier, stock, held, null);
-        carrier.setItem(0, remaining);
-        return count - remaining.getCount();
+        int remaining = count;
+        // Vanilla hopper insertion can consume the whole input even when the
+        // destination's setItem clamps it. Bound each placement before debiting.
+        for (int i = 0; i < stock.getContainerSize() && remaining > 0; i++) {
+            var current = stock.getItem(i);
+            int added = Math.min(remaining, freeSpace(stock, i, current, held));
+            if (added == 0) continue;
+            var exact = current.isEmpty() ? held : current;
+            stock.setItem(i, exact.copyWithCount(current.getCount() + added));
+            remaining -= added;
+        }
+        if (remaining != count) {
+            carrier.setItem(0, remaining == 0 ? ItemStack.EMPTY : held.copyWithCount(remaining));
+            stock.setChanged();
+        }
+        return count - remaining;
     }
 
     /** Do not clear the slot when the world rejects the returned item. */

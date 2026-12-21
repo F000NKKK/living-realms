@@ -170,6 +170,57 @@ final class MinecraftCookingWorkOrderTest {
     }
 
     @Test
+    void refusesCookingDeliveriesThatExceedTheStationsPerItemLimits() {
+        var ore = stack(Items.RAW_IRON, 1);
+        var coal = stack(Items.COAL, 4);
+        var iron = stack(Items.IRON_INGOT, 1);
+        var station = new SimpleContainer(3) {
+            @Override
+            public int getMaxStackSize(ItemStack stack) {
+                if (stack.is(Items.RAW_IRON) || stack.is(Items.IRON_INGOT)) return 1;
+                return stack.is(Items.COAL) ? 2 : super.getMaxStackSize(stack);
+            }
+        };
+        assertAll(
+                () -> assertNull(plan(station, coal, false), "four fuel items do not fit a two-item limit"),
+                () -> {
+                    station.setItem(0, ore);
+                    assertNull(plan(station, ItemStack.EMPTY, true), "another ore cannot join a full input");
+                },
+                () -> {
+                    station.setItem(0, ItemStack.EMPTY);
+                    station.setItem(2, iron);
+                    assertNull(plan(station, ItemStack.EMPTY, true), "the buffered recipe output cannot grow");
+                });
+        assertTrue(ItemStack.matches(iron, station.getItem(2)));
+        assertTrue(station.getItem(0).isEmpty());
+        assertTrue(station.getItem(1).isEmpty());
+        station.setItem(2, ItemStack.EMPTY);
+        assertNotNull(plan(station, stack(Items.COAL, 2), false), "the exact limits are admissible");
+    }
+
+    @Test
+    void rejectsAPreviouslyApprovedInputWhenTheOccupiedSlotStopsAcceptingIt() {
+        var blocked = new java.util.concurrent.atomic.AtomicBoolean();
+        var station = new SimpleContainer(3) {
+            @Override
+            public boolean canPlaceItem(int slot, ItemStack stack) {
+                return slot != 0 || !blocked.get();
+            }
+        };
+        var ore = stack(Items.RAW_IRON, 1);
+        station.setItem(0, ore);
+        var approved = plan(station, ItemStack.EMPTY, true);
+        assertNotNull(approved);
+        blocked.set(true);
+        assertFalse(MinecraftCookingWorkOrder.current(station, approved, ItemStack.EMPTY, true, FUEL));
+        assertNull(plan(station, ItemStack.EMPTY, true));
+        assertTrue(ItemStack.matches(ore, station.getItem(0)));
+        assertTrue(station.getItem(1).isEmpty());
+        assertTrue(station.getItem(2).isEmpty());
+    }
+
+    @Test
     void approvedSlotSnapshotsAreDefensive() {
         var before = stack(Items.RAW_IRON, 1);
         var after = stack(Items.RAW_IRON, 2);
