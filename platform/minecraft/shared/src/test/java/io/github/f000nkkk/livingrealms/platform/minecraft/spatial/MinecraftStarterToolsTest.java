@@ -172,7 +172,8 @@ final class MinecraftStarterToolsTest {
                 return 1;
             }
         };
-        limited.setItem(0, stack(Items.OAK_LOG, 2));
+        limited.setItem(0, stack(Items.OAK_LOG, 1));
+        limited.setItem(1, stack(Items.OAK_LOG, 1));
         var plan = MinecraftStarterTools.plan(limited, result(), MinecraftStarterTools.Tier.WOODEN)
                 .toOptional().orElseThrow();
         assertEquals(6, plan.slots().size());
@@ -185,7 +186,8 @@ final class MinecraftStarterToolsTest {
                 return 1;
             }
         };
-        tooSmall.setItem(0, stack(Items.OAK_LOG, 2));
+        tooSmall.setItem(0, stack(Items.OAK_LOG, 1));
+        tooSmall.setItem(1, stack(Items.OAK_LOG, 1));
         assertTrue(MinecraftStarterTools.plan(tooSmall, result(), MinecraftStarterTools.Tier.WOODEN).isNone());
     }
 }

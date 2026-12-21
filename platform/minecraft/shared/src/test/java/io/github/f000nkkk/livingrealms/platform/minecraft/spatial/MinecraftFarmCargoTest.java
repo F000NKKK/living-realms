@@ -156,7 +156,16 @@ final class MinecraftFarmCargoTest {
         assertTrue(MinecraftWorkCargo.recoverable(stack(Items.BREAD, 1)));
         assertFalse(MinecraftFarmCargo.ordinary(stack(Items.BREAD, 1)));
         assertFalse(MinecraftWorkCargo.recoverable(stack(Items.STICK, 1)));
-        assertTrue(MinecraftWorkCargo.recoverable(stack(Items.CARROT, 64)));
+        for (var item : new Item[]{Items.WHEAT, Items.WHEAT_SEEDS, Items.CARROT, Items.POTATO,
+                Items.POISONOUS_POTATO, Items.BEETROOT, Items.BEETROOT_SEEDS, Items.PUMPKIN, Items.PUMPKIN_SEEDS,
+                Items.MELON_SLICE, Items.MELON_SEEDS, Items.SUGAR_CANE}) {
+            var fullCrop = stack(item, 64);
+            assertTrue(MinecraftWorkCargo.recoverable(fullCrop));
+            assertTrue(MinecraftWorkCargo.room(new SimpleContainer(1), fullCrop));
+            assertFalse(MinecraftWorkCargo.recoverable(stack(item, 65)));
+            fullCrop.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Reserved crop"));
+            assertFalse(MinecraftWorkCargo.recoverable(fullCrop));
+        }
         var carrier = new SimpleContainer(stack(Items.OAK_LOG, 3));
         var stock = new SimpleContainer(stack(Items.OAK_LOG, 62));
         assertFalse(MinecraftWorkCargo.room(stock, carrier.getItem(0)));

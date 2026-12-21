@@ -20,9 +20,12 @@ public final class MinecraftWorkCargo {
 
     /** Existing resource-job recovery policy; deliberately narrower than recipe-output transport. */
     public static boolean recoverable(ItemStack stack) {
-        if (stack == null || stack.isEmpty() || !stack.getComponentsPatch().isEmpty()
-                || stack.getCount() > 5) return false;
-        return food(stack) || stack.is(net.minecraft.world.item.Items.OAK_LOG)
+        if (!recipeOutput(stack) || !stack.getComponentsPatch().isEmpty()) return false;
+        // Crop collection carries a complete native stack; only the legacy
+        // mining and timber batches retain the five-item recovery limit.
+        if (food(stack)) return true;
+        if (stack.getCount() > 5) return false;
+        return stack.is(net.minecraft.world.item.Items.OAK_LOG)
                 || stack.is(net.minecraft.world.item.Items.COBBLESTONE)
                 || stack.is(net.minecraft.world.item.Items.COAL)
                 || stack.is(net.minecraft.world.item.Items.RAW_IRON)

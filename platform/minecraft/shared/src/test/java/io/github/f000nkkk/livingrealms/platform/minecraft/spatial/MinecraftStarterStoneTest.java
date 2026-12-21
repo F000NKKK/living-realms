@@ -11,16 +11,34 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 final class MinecraftStarterStoneTest {
+    private static final java.util.List<Holder.Reference<Item>> BOUND_DROPS = new java.util.ArrayList<>();
+
     @BeforeAll
     static void bootstrap() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        // The standalone bootstrap does not load registry item components.
+        // Mining admission constructs native stacks from these registered drops.
+        for (var item : new Item[]{Items.COBBLESTONE, Items.COAL}) {
+            var holder = item.builtInRegistryHolder();
+            if (!holder.areComponentsBound()) {
+                holder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 64).build());
+                BOUND_DROPS.add(holder);
+            }
+        }
+    }
+
+    @AfterAll
+    static void restoreDropComponents() {
+        for (var holder : BOUND_DROPS) holder.bindComponents(null);
+        BOUND_DROPS.clear();
     }
 
     private static ItemStack stack(Item item) {
@@ -85,7 +103,7 @@ final class MinecraftStarterStoneTest {
         assertSame(Items.RAW_IRON, MinecraftStarterStone.dropFor(Blocks.DEEPSLATE_IRON_ORE.defaultBlockState()));
         assertNull(MinecraftStarterStone.dropFor(Blocks.BEDROCK.defaultBlockState()));
         var tool = stack(Items.STONE_PICKAXE);
-        var stock = new SimpleContainer(tool, stack(Items.COBBLESTONE));
+        var stock = new SimpleContainer(tool, new ItemStack(Items.COBBLESTONE, 64));
         var order = new MinecraftStarterStone.Order(Blocks.COAL_ORE.defaultBlockState(), Items.COAL,
                 new MinecraftWorkTools.Slot(0, tool.copy()));
         assertFalse(MinecraftStarterStone.current(stock, order));
@@ -106,8 +124,13 @@ final class MinecraftStarterStoneTest {
         assertFalse(MinecraftStarterStone.room(restricted, Items.COBBLESTONE));
         assertTrue(MinecraftStarterStone.room(new SimpleContainer(1), Items.COBBLESTONE));
 
-        var full = new SimpleContainer(stack(Items.COBBLESTONE));
+        var full = new SimpleContainer(new ItemStack(Items.COBBLESTONE, 64));
         assertFalse(MinecraftStarterStone.room(full, Items.COBBLESTONE));
+        assertFalse(MinecraftStarterStone.room(full, Items.COAL));
+        full.getItem(0).shrink(1);
+        assertTrue(MinecraftStarterStone.room(full, Items.COBBLESTONE));
+        assertFalse(MinecraftStarterStone.room(full, Items.COAL));
+        full.setItem(0, ItemStack.EMPTY);
         assertTrue(MinecraftStarterStone.room(full, Items.COAL));
     }
 
