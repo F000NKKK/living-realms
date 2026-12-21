@@ -100,6 +100,123 @@ final class CitizenTravelPlanningTest {
     }
 
     @Test
+    void aCompletedWitnessExpiresBeforeOwnerAdmissionWithoutAffectingAnotherResident() throws Exception {
+        var queue = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64 * 1024);
+        var clock = new AtomicLong();
+        var first = CitizenRouteTask.start(point(-3, 64), point(3, 64));
+        var second = CitizenRouteTask.start(point(3, 64), point(-3, 64));
+        try (var planning = new CitizenTravelPlanning(queue::add, clock::get)) {
+            assertTrue(planning.pulse(FIRST, first, TERRITORY, memory, p -> true).waiting());
+            Thread.ofVirtual().start(queue.remove()).join();
+            clock.set(TimeUnit.SECONDS.toNanos(5));
+            assertTrue(planning.pulse(SECOND, second, TERRITORY, memory, p -> true).waiting());
+            Thread.ofVirtual().start(queue.remove()).join();
+
+            var stale = planning.pulse(FIRST, first, TERRITORY, memory, p -> fail("no stale terrain read"));
+            assertFalse(stale.waiting());
+            assertTrue(stale.witness().isEmpty(), "an old snapshot must fall back to live search");
+            var fresh = planning.pulse(SECOND, second, TERRITORY, memory, p -> fail("no duplicate capture"));
+            assertFalse(fresh.waiting());
+            assertEquals(second.goal(), fresh.witness().getLast());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void overdueWorkerLeavesTheResidentFreeButRetainsItsSlotUntilItQuiesces() throws Exception {
+        var queue = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64 * 1024);
+        var clock = new AtomicLong();
+        var task = CitizenRouteTask.start(point(-3, 64), point(3, 64));
+        try (var planning = new CitizenTravelPlanning(queue::add, clock::get)) {
+            try {
+                assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+                clock.set(TimeUnit.SECONDS.toNanos(4));
+                assertTrue(planning.pulse(SECOND, task, TERRITORY, memory, p -> true).waiting());
+                clock.set(TimeUnit.SECONDS.toNanos(5) - 1);
+                var held = memory.reservedBytes();
+                assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> fail("no re-read")).waiting());
+                clock.incrementAndGet();
+                var fallback = planning.pulse(FIRST, task, TERRITORY, memory, p -> fail("no recapture"));
+                assertFalse(fallback.waiting(), "native fallback should not wait for an expired worker");
+                assertTrue(fallback.witness().isEmpty());
+                assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> fail("retired")).waiting());
+                assertTrue(planning.pulse(THIRD, task, TERRITORY, memory, p -> fail("capacity full")).waiting());
+                assertEquals(held, memory.reservedBytes());
+                assertEquals(2, queue.size());
+
+                Thread.ofVirtual().start(queue.removeFirst()).join();
+                planning.retain((resident, current) -> true);
+                assertTrue(memory.reservedBytes() < held);
+                assertTrue(planning.pulse(THIRD, task, TERRITORY, memory, p -> true).waiting());
+                Thread.ofVirtual().start(queue.removeFirst()).join();
+                assertEquals(task.goal(), planning.pulse(SECOND, task, TERRITORY, memory,
+                        p -> fail("other resident keeps its world snapshot")).witness().getLast());
+            } finally {
+                while (!queue.isEmpty()) Thread.ofVirtual().start(queue.removeFirst()).join();
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void virtualPlannerMayQuiesceAfterTheOwnerFallsBackWithoutBlockingAnotherResident() throws Exception {
+        var clock = new AtomicLong();
+        var enteredSolver = new CountDownLatch(1);
+        var releaseSolver = new CountDownLatch(1);
+        var firstWorker = new AtomicReference<Thread>();
+        var launches = new java.util.concurrent.atomic.AtomicInteger();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-3, 64), point(3, 64));
+        try (var planning = new CitizenTravelPlanning(operation -> {
+            int order = launches.getAndIncrement();
+            Thread.ofVirtual().start(() -> {
+                if (order == 0) firstWorker.set(Thread.currentThread());
+                operation.run();
+            });
+        }, () -> {
+            if (Thread.currentThread() == firstWorker.get()) {
+                enteredSolver.countDown();
+                try {
+                    if (!releaseSolver.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("owner did not release first planner");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+            }
+            return clock.get();
+        })) {
+            try {
+                assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+                assertTrue(enteredSolver.await(2, TimeUnit.SECONDS));
+                assertTrue(firstWorker.get().isVirtual());
+
+                clock.set(TimeUnit.SECONDS.toNanos(4));
+                assertTrue(planning.pulse(SECOND, task, TERRITORY, memory, p -> true).waiting());
+                clock.set(TimeUnit.SECONDS.toNanos(5));
+                var fallback = planning.pulse(FIRST, task, TERRITORY, memory, p -> fail("no extra terrain read"));
+                assertFalse(fallback.waiting());
+                assertTrue(fallback.witness().isEmpty());
+                assertTrue(planning.pulse(THIRD, task, TERRITORY, memory, p -> fail("both slots still owned"))
+                        .waiting());
+                assertEquals(2, launches.get());
+
+                assertEquals(task.goal(), await(planning, SECOND, task, memory, p -> fail("no recapture"))
+                        .witness().getLast());
+                assertTrue(memory.reservedBytes() > 0, "expired solver retains its own LRMS lease");
+            } finally {
+                releaseSolver.countDown();
+            }
+            firstWorker.get().join();
+            planning.retain((resident, current) -> true);
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void aForeignThreadCannotCaptureRetireOrCancelOwnerPlans() throws Exception {
         var queue = new ArrayDeque<Runnable>();
         var memory = new MemoryBudget(64 * 1024);
@@ -409,6 +526,61 @@ final class CitizenTravelPlanningTest {
             assertEquals(java.util.List.of(FIRST, THIRD), reported);
         }
         assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void retiringAFailedWorkerNotifiesOnceAndPreservesTheOtherResident() throws Exception {
+        var queue = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        var owner = Thread.currentThread();
+        var failWorker = new AtomicBoolean(true);
+        var reported = new java.util.ArrayList<UUID>();
+        try (var planning = new CitizenTravelPlanning(queue::add, () -> {
+            if (Thread.currentThread() != owner && failWorker.getAndSet(false)) {
+                throw new IllegalStateException("cancelled worker failed");
+            }
+            return 0L;
+        }, (resident, failure) -> {
+            assertSame(owner, Thread.currentThread());
+            reported.add(resident);
+        })) {
+            assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+            assertTrue(planning.pulse(SECOND, task, TERRITORY, memory, p -> true).waiting());
+            while (!queue.isEmpty()) Thread.ofVirtual().start(queue.remove()).join();
+            planning.retain((resident, current) -> resident.equals(SECOND));
+            planning.retain((resident, current) -> resident.equals(SECOND));
+            assertEquals(java.util.List.of(FIRST), reported);
+            assertEquals(task.goal(), planning.pulse(SECOND, task, TERRITORY, memory,
+                    p -> fail("retirement must not recapture terrain")).witness().getLast());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void fatalSnapshotErrorsDoNotMasqueradeAsLiveFallbacksOrLeakLeases() throws Exception {
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        var fatal = new AssertionError("snapshot invariant failed");
+        try (var planning = new CitizenTravelPlanning((resident, failure) ->
+                fail("fatal terrain failure was converted to a fallback", failure))) {
+            assertSame(fatal, assertThrows(AssertionError.class, () ->
+                    planning.pulse(FIRST, task, TERRITORY, memory, p -> { throw fatal; })));
+            assertEquals(0, memory.reservedBytes());
+        }
+
+        var queue = new ArrayDeque<Runnable>();
+        var owner = Thread.currentThread();
+        try (var planning = new CitizenTravelPlanning(queue::add, () -> {
+            if (Thread.currentThread() != owner) throw fatal;
+            return 0L;
+        }, (resident, failure) -> fail("fatal worker failure was converted to a fallback", failure))) {
+            assertTrue(planning.pulse(SECOND, task, TERRITORY, memory, p -> true).waiting());
+            Thread.ofVirtual().start(queue.remove()).join();
+            assertSame(fatal, assertThrows(AssertionError.class, () -> planning.pulse(
+                    SECOND, task, TERRITORY, memory, p -> fail("failed worker still occupied its slot"))));
+            assertEquals(0, memory.reservedBytes());
+        }
     }
 
     @Test

@@ -142,7 +142,10 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
         return captured == open.length;
     }
 
-    public boolean expired() { return cancelled.get() || time.getAsLong() - began >= allowance; }
+    public boolean expired() { return cancelled.get() || deadlineReached(); }
+
+    // A worker closes its lease before publishing; the owner still checks age.
+    boolean deadlineReached() { return time.getAsLong() - began >= allowance; }
 
     public void cancel() { cancelled.set(true); }
 

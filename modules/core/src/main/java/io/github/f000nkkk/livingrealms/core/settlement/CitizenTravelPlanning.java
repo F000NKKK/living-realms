@@ -130,8 +130,16 @@ public final class CitizenTravelPlanning implements AutoCloseable {
         if (search.flight.isOccupied()) {
             try {
                 var solved = search.flight.poll().toOptional();
-                if (solved.isEmpty()) return WAIT;
+                if (solved.isEmpty()) {
+                    if (!snapshot.deadlineReached()) return WAIT;
+                    // Let the owner use the live path once, but keep the
+                    // worker's slot until retain() has observed it quiesce.
+                    search.retired = true;
+                    snapshot.cancel();
+                    return FALLBACK;
+                }
                 active.remove(resident);
+                if (snapshot.deadlineReached()) return FALLBACK;
                 return new Pulse(false, solved.orElseThrow());
             } catch (RuntimeException | Error failure) {
                 active.remove(resident);
