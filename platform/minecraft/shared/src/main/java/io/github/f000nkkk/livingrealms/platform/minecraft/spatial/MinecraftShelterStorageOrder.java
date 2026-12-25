@@ -103,7 +103,7 @@ final class MinecraftShelterStorageOrder {
         @Override public void close() {
             checkThread();
             closed = true;
-            if (active != null) active.hold();
+            if (active != null) active.closeForShutdown();
             active = null;
             loaded = null;
             lookup.await();
@@ -248,8 +248,17 @@ final class MinecraftShelterStorageOrder {
     void hold() {
         checkOwner();
         phase = Phase.HOLD;
-        admittedCycle = null;
         pending = null;
+    }
+
+    /** Shutdown drains the admitted cycle before discarding its ownership. */
+    private void closeForShutdown() {
+        checkOwner();
+        hold();
+        if (admittedCycle != null) {
+            admittedCycle.close();
+            admittedCycle = null;
+        }
     }
 
     private boolean matches(Scope approval) {
