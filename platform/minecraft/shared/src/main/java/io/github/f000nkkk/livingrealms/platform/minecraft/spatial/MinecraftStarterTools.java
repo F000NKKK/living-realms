@@ -174,9 +174,14 @@ final class MinecraftStarterTools {
     }
 
     static boolean current(Container stock, Plan plan) {
-        return stock != null && plan.slots().stream()
-                .allMatch(slot -> slot.index() >= 0 && slot.index() < stock.getContainerSize()
-                        && ItemStack.matches(stock.getItem(slot.index()), slot.before()));
+        if (stock == null || plan.slots().isEmpty()) return false;
+        int previous = -1;
+        for (var slot : plan.slots()) {
+            if (slot.index() <= previous || slot.index() >= stock.getContainerSize()
+                    || !ItemStack.matches(stock.getItem(slot.index()), slot.before())) return false;
+            previous = slot.index();
+        }
+        return true;
     }
 
     /** Automatic crafting is still optional work until the native inventory publication. */
