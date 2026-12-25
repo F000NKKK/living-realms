@@ -71,6 +71,7 @@ final class MinecraftShelterStorageOrder {
 
         Option<Result<ShelterStorageCheckpoint.Current, IOException>> pollLookup() {
             checkThread();
+            if (closed) return none();
             var result = lookup.poll();
             result.inspect(outcome -> outcome.ok().inspect(cursor -> loaded = cursor));
             return result;
@@ -125,6 +126,8 @@ final class MinecraftShelterStorageOrder {
             active = null;
             loaded = null;
             lookup.await();
+            recovering = null;
+            recoveryDirectory = null;
             if (ownership != null) {
                 OWNERS.remove(ownership, this);
                 ownership = null;
