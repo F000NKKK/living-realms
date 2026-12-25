@@ -64,6 +64,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     private IOException fault;
     private ServerLevel nativeSaveLevel;
     private ShelterStorageCheckpoint.Key orderKey;
+    private ShelterStorageRelocation.Plan orderPlan;
     private boolean recoveryOnly;
     private boolean recoveryClaimed;
 
@@ -98,15 +99,18 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
 
     /** The detached worker must finish both files before the owner can apply a relocation. */
     boolean beginOrder(MinecraftShelterStorageProbe.PreparedTransfer prepared, DirectorySync host,
-            ShelterStorageCheckpoint.Key key, ShelterStorageRelocation.Plan plan) {
+            ShelterStorageCheckpoint.Key key, ShelterStorageRelocation.Plan plan, Path expectedJournal) {
         checkOwner();
-        if (!matchesKey(key)) return false;
+        if (!matchesKey(key) || !journal.equals(expectedJournal)) return false;
         var directory = journal.getParent();
         var current = selected;
         var budget = memory;
         boolean accepted = publish(prepared, host, durable -> ShelterStorageCheckpoint.start(directory, key,
                 new ShelterStorageCheckpoint.Pending(plan, current, durable.identity()), budget, host));
-        if (accepted) orderKey = key;
+        if (accepted) {
+            orderKey = key;
+            orderPlan = plan;
+        }
         return accepted;
     }
 
@@ -234,25 +238,34 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     }
 
     /** Startup only, with writes excluded. Even a refused reservation leaves this cycle read-only. */
-    boolean verifyInterruptedSave(QuiescentSave saved, ShelterStorageCheckpoint.Key key, String trustedIdentity) {
+    boolean verifyInterruptedSave(QuiescentSave saved, ShelterStorageCheckpoint.Current cursor) {
         checkOwner();
         if (phase != Phase.NEW) return false;
         recoveryOnly = true;
-        if (!selected.dimension().equals(saved.dimension()) || !matchesKey(key)) return false;
-        orderKey = key;
-        return verifyRegions(saved, requireNonNull(trustedIdentity));
+        if (!selected.dimension().equals(saved.dimension()) || !matchesKey(cursor.key())
+                || !selected.equals(cursor.pending().selection())) return false;
+        orderKey = cursor.key();
+        orderPlan = cursor.pending().plan();
+        return verifyRegions(saved, cursor.pending().identity());
     }
 
     Option<MinecraftSavedShelterObservation.StoragePhysicalEvidence> savedForLiveOrder(
-            ShelterStorageTransferJournal.Selection current, Path path) {
+            ShelterStorageTransferJournal.Selection current, Path path, ShelterStorageCheckpoint.Scope scope,
+            ShelterStorageRelocation.Plan plan) {
         checkOwner();
-        return !recoveryOnly && orderKey != null ? savedAt(current, path) : none();
+        return !recoveryOnly && matchesOrder(scope, plan) ? savedAt(current, path) : none();
     }
 
-    boolean claimRecovery(ShelterStorageTransferJournal.Selection current, Path path, String identity) {
+    private boolean matchesOrder(ShelterStorageCheckpoint.Scope scope, ShelterStorageRelocation.Plan plan) {
+        return orderKey != null && orderKey.scope().equals(scope) && orderPlan.equals(plan);
+    }
+
+    boolean claimRecovery(ShelterStorageCheckpoint.Scope scope, ShelterStorageCheckpoint.Pending step, Path path) {
         checkOwner();
-        if (!recoveryOnly || recoveryClaimed || !savedAt(current, path)
-                .isSomeAnd(proof -> proof.saved().identity().equals(identity))) return false;
+        if (!recoveryOnly || recoveryClaimed || !matchesOrder(scope, step.plan())
+                || !savedAt(step.selection(), path).isSomeAnd(proof -> proof.saved().identity().equals(step.identity()))) {
+            return false;
+        }
         recoveryClaimed = true;
         return true;
     }
@@ -290,6 +303,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
 
     private boolean startVerification(DirectorySync host, Verify operation) {
         var key = orderKey;
+        var plan = orderPlan;
         var directory = journal.getParent();
         var budget = memory;
         var admission = memory.reserve(SAVE_BYTES).ok().toOptional();
@@ -301,8 +315,8 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
                     var proof = operation.run();
                     if (key != null && proof.isSome()) {
                         var saved = proof.toOptional().orElseThrow().saved();
-                        ShelterStorageCheckpoint.recordSave(directory, key, saved.selection(), saved.identity(),
-                                budget, host);
+                        var verified = new ShelterStorageCheckpoint.Pending(plan, saved.selection(), saved.identity());
+                        ShelterStorageCheckpoint.recordSave(directory, key, verified, budget, host);
                     }
                     return ok(proof.<Completion>map(Verified::new).toOptional().orElse(Failed.MISMATCH));
                 } catch (IOException failure) {
@@ -341,6 +355,8 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
         } finally {
             receipt = null;
             evidence = null;
+            orderPlan = null;
+            orderKey = null;
             nativeSaveLevel = null;
             phase = Phase.CLOSED;
         }

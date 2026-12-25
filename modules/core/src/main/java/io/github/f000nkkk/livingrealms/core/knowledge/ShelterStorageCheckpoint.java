@@ -126,12 +126,13 @@ public final class ShelterStorageCheckpoint {
     }
 
     /** Called only by the detached verifier after both endpoints were forced and reread. */
-    public static void recordSave(Path directory, Key key, Selection selected, String identity,
+    public static void recordSave(Path directory, Key key, Pending verified,
             MemoryBudget memory, DirectorySync sync) throws IOException {
         exclusive(directory, key.scope(), () -> {
             var head = current(directory, key.scope(), memory);
-            if (!key.equals(head.key()) || !selected.equals(head.pending().selection())
-                    || !identity.equals(head.pending().identity())) throw new IOException("Stale relocation proof");
+            if (!key.equals(head.key()) || !verified.equals(head.pending())) {
+                throw new IOException("Stale relocation proof");
+            }
             // Repeat the force even when a previous replacement succeeded but its sync was uncertain.
             writeCursor(directory, new Current(key, head.pending(), true), memory, sync);
         });

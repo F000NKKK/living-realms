@@ -1,16 +1,24 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageCheckpoint;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageCheckpoint.Scope;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageRelocation;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
-import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
-import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 import static java.util.Objects.requireNonNull;
@@ -19,11 +27,86 @@ import static java.util.Objects.requireNonNull;
 final class MinecraftShelterStorageOrder {
     enum Phase { OUTBOUND, AWAITING_RESTORED_STORAGE, RETURNING, VERIFY_CLEANUP, HOLD }
 
-    record Scope(UUID order, Revision approvedRevision, NamespacedId dimension) {
-        Scope {
-            requireNonNull(order);
-            requireNonNull(approvedRevision);
-            requireNonNull(dimension);
+    /** One active relocation per starter builder, owned by its server thread. */
+    static final class Session implements AutoCloseable {
+        private final Thread owner = Thread.currentThread();
+        private MinecraftShelterStorageOrder active;
+        private boolean closed;
+        private final SingleFlight<Result<ShelterStorageCheckpoint.Current, IOException>> lookup;
+        private Scope recovering;
+        private Path recoveryDirectory;
+        private ShelterStorageCheckpoint.Current loaded;
+
+        Session() { lookup = new SingleFlight<>(); }
+
+        Session(Executor worker) { lookup = new SingleFlight<>(worker); }
+
+        /** A failed lookup retains the order for retry. Never admit a new write from missing evidence. */
+        boolean beginLookup(Scope scope, Path directory, MemoryBudget memory) {
+            if (!available() || loaded != null) return false;
+            var path = directory.toAbsolutePath().normalize();
+            if (active != null && (!active.scope.equals(scope) || !active.journalDirectory.equals(path))) return false;
+            if (recovering != null && (!recovering.equals(scope) || !recoveryDirectory.equals(path))) return false;
+            recovering = requireNonNull(scope);
+            recoveryDirectory = path;
+            try {
+                return lookup.submit(() -> {
+                    try {
+                        return ok(ShelterStorageCheckpoint.current(path, scope, memory));
+                    } catch (IOException failure) {
+                        return err(failure);
+                    }
+                });
+            } catch (RejectedExecutionException unavailable) {
+                return false;
+            }
+        }
+
+        Option<Result<ShelterStorageCheckpoint.Current, IOException>> pollLookup() {
+            checkThread();
+            var result = lookup.poll();
+            result.inspect(outcome -> outcome.ok().inspect(cursor -> loaded = cursor));
+            return result;
+        }
+
+        Option<MinecraftShelterStorageOrder> start(Scope scope, ShelterStorageRelocation.Plan plan, Path directory) {
+            if (!available() || active != null || recovering != null) return none();
+            active = new MinecraftShelterStorageOrder(scope, plan, directory);
+            return some(active);
+        }
+
+        Option<MinecraftShelterStorageOrder> resume(Scope scope, Path directory,
+                ShelterStorageCheckpoint.Pending checkpoint, MinecraftShelterStorageCycle verification,
+                ShelterStorageRelocation.Observation activeStorage, List<ShelterStorageRelocation.Observation> buffers) {
+            if (!available() || loaded == null || !recovering.equals(scope)
+                    || !recoveryDirectory.equals(directory.toAbsolutePath().normalize())
+                    || !loaded.pending().equals(checkpoint)) return none();
+            var restored = resumeSaved(scope, directory, checkpoint, verification, activeStorage, buffers);
+            restored.inspect(order -> {
+                active = order;
+                loaded = null;
+                recovering = null;
+                recoveryDirectory = null;
+            });
+            return restored;
+        }
+
+        private boolean available() {
+            checkThread();
+            return !closed && !lookup.isOccupied() && (active == null || active.phase() == Phase.HOLD);
+        }
+
+        private void checkThread() {
+            if (Thread.currentThread() != owner) throw new IllegalStateException("Foreign storage session thread");
+        }
+
+        @Override public void close() {
+            checkThread();
+            closed = true;
+            if (active != null) active.hold();
+            active = null;
+            loaded = null;
+            lookup.await();
         }
     }
 
@@ -39,7 +122,7 @@ final class MinecraftShelterStorageOrder {
     private int confirmed;
     private Step pending;
 
-    MinecraftShelterStorageOrder(Scope scope, ShelterStorageRelocation.Plan plan, Path journalDirectory) {
+    private MinecraftShelterStorageOrder(Scope scope, ShelterStorageRelocation.Plan plan, Path journalDirectory) {
         this.scope = requireNonNull(scope);
         this.plan = requireNonNull(plan);
         this.journalDirectory = requireNonNull(journalDirectory).toAbsolutePath().normalize();
@@ -57,11 +140,18 @@ final class MinecraftShelterStorageOrder {
             default -> none();
         };
         return proposal.map(move -> {
-            var selected = new ShelterStorageTransferJournal.Selection(scope.order(), scope.approvedRevision(),
+            var selected = new ShelterStorageTransferJournal.Selection(scope.order(), scope.approval(),
                     scope.dimension(), confirmed, move);
             pending = stepFor(selected);
             return pending;
         });
+    }
+
+    /** Recheck the live approval and bind this exact journal before dispatching any I/O. */
+    boolean begin(Scope approval, Step step, MinecraftShelterStorageCycle cycle,
+            MinecraftShelterStorageProbe.PreparedTransfer prepared, DirectorySync host) {
+        if (!matches(approval) || pending == null || !pending.equals(step)) return false;
+        return cycle.beginOrder(prepared, host, scope.key(confirmed), plan, step.journal());
     }
 
     private Step stepFor(ShelterStorageTransferJournal.Selection selected) {
@@ -74,11 +164,13 @@ final class MinecraftShelterStorageOrder {
      * The caller excludes writes during startup and supplies fresh observations from the same world.
      * Never infer a cursor from contents or offer a failed recovery as a new order.
      */
-    static Option<MinecraftShelterStorageOrder> resumeSaved(Scope scope, ShelterStorageRelocation.Plan plan,
-            Path directory, ShelterStorageTransferJournal.Selection selected, String trustedIdentity,
+    private static Option<MinecraftShelterStorageOrder> resumeSaved(Scope scope, Path directory,
+            ShelterStorageCheckpoint.Pending checkpoint,
             MinecraftShelterStorageCycle verification, ShelterStorageRelocation.Observation activeStorage,
             List<ShelterStorageRelocation.Observation> buffers) {
-        if (!scope.order().equals(selected.order()) || !scope.approvedRevision().equals(selected.approval())
+        var selected = checkpoint.selection();
+        var plan = checkpoint.plan();
+        if (!scope.order().equals(selected.order()) || !scope.approval().equals(selected.approval())
                 || !scope.dimension().equals(selected.dimension())) return none();
         var order = new MinecraftShelterStorageOrder(scope, plan, directory);
         order.confirmed = selected.ordinal();
@@ -87,7 +179,7 @@ final class MinecraftShelterStorageOrder {
         var step = order.stepFor(selected);
         order.pending = step;
         if (!order.matchesInventory(activeStorage, buffers)
-                || !verification.claimRecovery(selected, step.journal(), trustedIdentity)) return none();
+                || !verification.claimRecovery(scope, checkpoint, step.journal())) return none();
         order.advance();
         return some(order);
     }
@@ -96,7 +188,7 @@ final class MinecraftShelterStorageOrder {
     boolean confirm(Scope approval, Step step, MinecraftShelterStorageCycle cycle,
             ShelterStorageRelocation.Observation activeStorage, List<ShelterStorageRelocation.Observation> buffers) {
         if (!matches(approval) || pending == null || !pending.equals(step)
-                || cycle.savedForLiveOrder(step.selection(), step.journal()).isNone()
+                || cycle.savedForLiveOrder(step.selection(), step.journal(), scope, plan).isNone()
                 || !matchesInventory(activeStorage, buffers)) return false;
         advance();
         return true;
