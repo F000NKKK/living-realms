@@ -65,6 +65,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     private ServerLevel nativeSaveLevel;
     private ShelterStorageCheckpoint.Key orderKey;
     private ShelterStorageRelocation.Plan orderPlan;
+    private boolean revoked;
     private boolean recoveryOnly;
     private boolean recoveryClaimed;
 
@@ -127,7 +128,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     private boolean publish(MinecraftShelterStorageProbe.PreparedTransfer prepared, DirectorySync host,
             CheckpointWriter checkpoint) {
         checkOwner();
-        if (recoveryOnly || phase != Phase.NEW || !prepared.selected(selected)) return false;
+        if (revoked || recoveryOnly || phase != Phase.NEW || !prepared.selected(selected)) return false;
         var admission = memory.reserve(JOURNAL_BYTES).ok().toOptional();
         if (admission.isEmpty()) return false;
         var lease = admission.orElseThrow();
@@ -184,7 +185,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     boolean apply(ServerLevel level, ServerPlayer player, Cuboid territory,
             ShelterStorageTransferJournal.Selection current, MinecraftShelterStorageProbe.OwnerTransfer prepared) {
         checkOwner();
-        if (phase != Phase.READY || !selected.equals(current)) return false;
+        if (revoked || phase != Phase.READY || !selected.equals(current)) return false;
         var save = MinecraftStorageChunkSave.prepare(level, current);
         if (save == null) return false;
         return apply(current, durable ->
@@ -202,7 +203,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
 
     boolean apply(ShelterStorageTransferJournal.Selection current, Apply slotWriter, BooleanSupplier queueSave) {
         checkOwner();
-        if (phase != Phase.READY || !selected.equals(current)) return false;
+        if (revoked || phase != Phase.READY || !selected.equals(current)) return false;
         phase = Phase.APPLYING; // Disallow re-entry before invoking native inventory code.
         try {
             phase = switch (requireNonNull(slotWriter.run(receipt))) {
@@ -234,7 +235,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     /** Persist this identity with the independently selected step before allowing the native write. */
     Option<String> publishedIdentity() {
         checkOwner();
-        return phase == Phase.READY ? some(receipt.identity()) : none();
+        return !revoked && phase == Phase.READY ? some(receipt.identity()) : none();
     }
 
     /** Startup only, with writes excluded. Even a refused reservation leaves this cycle read-only. */
@@ -344,6 +345,12 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
             ShelterStorageTransferJournal.Selection current, Path expectedJournal) {
         checkOwner();
         return journal.equals(expectedJournal) ? saved(current) : none();
+    }
+
+    /** Cancel future inventory effects without blocking the owner or discarding save evidence. */
+    void revoke() {
+        checkOwner();
+        revoked = true;
     }
 
     /** Blocking drain belongs to server shutdown, not the tick/cancel path. Never touches pending files. */
