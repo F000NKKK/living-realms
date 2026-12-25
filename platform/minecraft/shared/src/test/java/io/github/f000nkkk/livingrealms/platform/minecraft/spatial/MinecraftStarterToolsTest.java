@@ -67,6 +67,24 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void processedIngredientsAreDetectedWithoutChangingStock() {
+        var bin = new SimpleContainer(stack(Items.COBBLESTONE, 3),
+                stack(Items.IRON_INGOT, 3), stack(Items.STICK, 2));
+        var stone = MinecraftStarterTools.Tier.STONE;
+        var iron = MinecraftStarterTools.Tier.IRON;
+        assertTrue(MinecraftStarterTools.hasProcessedIngredients(bin, stone));
+        assertTrue(MinecraftStarterTools.hasProcessedIngredients(bin, iron));
+        assertFalse(MinecraftStarterTools.hasProcessedIngredients(bin, MinecraftStarterTools.Tier.WOODEN));
+        assertFalse(MinecraftStarterTools.hasProcessedIngredients(null, stone));
+        assertEquals(3, bin.getItem(0).getCount());
+        assertEquals(3, bin.getItem(1).getCount());
+        assertEquals(2, bin.getItem(2).getCount());
+        bin.getItem(2).shrink(1);
+        assertFalse(MinecraftStarterTools.hasProcessedIngredients(bin, stone));
+        assertFalse(MinecraftStarterTools.hasProcessedIngredients(bin, iron));
+    }
+
+    @Test
     void timberDemandStopsAtFourLogsOrWhenMiningToolArrives() {
         var depot = new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(0, 0, 0);
         for (int logs = 0; logs < 4; logs++) {
