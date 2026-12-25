@@ -25,7 +25,17 @@ final class MinecraftStarterTools {
     private static final int LOGS = 2;
     static final int AUTOMATIC_LOG_TARGET = LOGS * 2;
 
-    record Output(ItemStack pickaxe, ItemStack planks, ItemStack sticks) {}
+    record Output(ItemStack pickaxe, ItemStack planks, ItemStack sticks) {
+        Output {
+            pickaxe = pickaxe.copy();
+            planks = planks.copy();
+            sticks = sticks.copy();
+        }
+
+        @Override public ItemStack pickaxe() { return pickaxe.copy(); }
+        @Override public ItemStack planks() { return planks.copy(); }
+        @Override public ItemStack sticks() { return sticks.copy(); }
+    }
     record Slot(int index, ItemStack before, ItemStack after) {
         Slot {
             before = before.copy();
