@@ -61,6 +61,8 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     private MinecraftSavedShelterObservation.StoragePhysicalEvidence evidence;
     private IOException fault;
     private ServerLevel nativeSaveLevel;
+    private boolean recoveryOnly;
+    private boolean recoveryClaimed;
 
     MinecraftShelterStorageCycle(ShelterStorageTransferJournal.Selection selected, Path journal, MemoryBudget memory) {
         this(selected, journal, memory, new SingleFlight<>());
@@ -89,7 +91,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
 
     boolean begin(MinecraftShelterStorageProbe.PreparedTransfer prepared, DirectorySync host) {
         checkOwner();
-        if (phase != Phase.NEW || !prepared.selected(selected)) return false;
+        if (recoveryOnly || phase != Phase.NEW || !prepared.selected(selected)) return false;
         var admission = memory.reserve(JOURNAL_BYTES).ok().toOptional();
         if (admission.isEmpty()) return false;
         var lease = admission.orElseThrow();
@@ -188,9 +190,41 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     boolean verifySave(QuiescentSave saved) {
         checkOwner();
         if (phase != Phase.WAITING_SAVE || nativeSaveLevel != null || !selected.dimension().equals(saved.dimension())) return false;
+        return verifyRegions(saved, receipt.identity());
+    }
+
+    /** Persist this identity with the independently selected step before allowing the native write. */
+    Option<String> publishedIdentity() {
+        checkOwner();
+        return phase == Phase.READY ? some(receipt.identity()) : none();
+    }
+
+    /** Startup only, with writes excluded. Even a refused reservation leaves this cycle read-only. */
+    boolean verifyInterruptedSave(QuiescentSave saved, String trustedIdentity) {
+        checkOwner();
+        if (phase != Phase.NEW) return false;
+        recoveryOnly = true;
+        if (!selected.dimension().equals(saved.dimension())) return false;
+        return verifyRegions(saved, requireNonNull(trustedIdentity));
+    }
+
+    Option<MinecraftSavedShelterObservation.StoragePhysicalEvidence> savedForLiveOrder(
+            ShelterStorageTransferJournal.Selection current, Path path) {
+        checkOwner();
+        return recoveryOnly ? none() : savedAt(current, path);
+    }
+
+    boolean claimRecovery(ShelterStorageTransferJournal.Selection current, Path path, String identity) {
+        checkOwner();
+        if (!recoveryOnly || recoveryClaimed || !savedAt(current, path)
+                .isSomeAnd(proof -> proof.saved().identity().equals(identity))) return false;
+        recoveryClaimed = true;
+        return true;
+    }
+
+    private boolean verifyRegions(QuiescentSave saved, String identity) {
         Path path = journal;
         var current = selected;
-        var identity = receipt.identity();
         return startVerification(() -> MinecraftSavedShelterObservation.forceStoragePhysicalSave(saved.regions(),
                 saved.dataVersion(), saved.dimension(), path, current, identity, saved.registries(), saved.host()));
     }

@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 import static java.util.Objects.requireNonNull;
 
@@ -58,28 +59,63 @@ final class MinecraftShelterStorageOrder {
         return proposal.map(move -> {
             var selected = new ShelterStorageTransferJournal.Selection(scope.order(), scope.approvedRevision(),
                     scope.dimension(), confirmed, move);
-            var journal = journalDirectory.resolve(scope.order() + "-" + confirmed + ".lrst");
-            pending = new Step(selected, journal);
+            pending = stepFor(selected);
             return pending;
         });
+    }
+
+    private Step stepFor(ShelterStorageTransferJournal.Selection selected) {
+        var journal = journalDirectory.resolve(scope.order() + "-" + selected.ordinal() + ".lrst");
+        return new Step(selected, journal);
+    }
+
+    /**
+     * Restore only an independently checkpointed pending step against its original approved plan.
+     * The caller excludes writes during startup and supplies fresh observations from the same world.
+     * Never infer a cursor from contents or offer a failed recovery as a new order.
+     */
+    static Option<MinecraftShelterStorageOrder> resumeSaved(Scope scope, ShelterStorageRelocation.Plan plan,
+            Path directory, ShelterStorageTransferJournal.Selection selected, String trustedIdentity,
+            MinecraftShelterStorageCycle verification, ShelterStorageRelocation.Observation activeStorage,
+            List<ShelterStorageRelocation.Observation> buffers) {
+        if (!scope.order().equals(selected.order()) || !scope.approvedRevision().equals(selected.approval())
+                || !scope.dimension().equals(selected.dimension())) return none();
+        var order = new MinecraftShelterStorageOrder(scope, plan, directory);
+        order.confirmed = selected.ordinal();
+        if (order.confirmed >= 2 * order.stepsPerLeg) return none();
+        if (order.confirmed >= order.stepsPerLeg) order.phase = Phase.RETURNING;
+        var step = order.stepFor(selected);
+        order.pending = step;
+        if (!order.matchesInventory(activeStorage, buffers)
+                || !verification.claimRecovery(selected, step.journal(), trustedIdentity)) return none();
+        order.advance();
+        return some(order);
     }
 
     /** Supply fresh owner observations after save. A mismatch retains the pending step for reinspection. */
     boolean confirm(Scope approval, Step step, MinecraftShelterStorageCycle cycle,
             ShelterStorageRelocation.Observation activeStorage, List<ShelterStorageRelocation.Observation> buffers) {
         if (!matches(approval) || pending == null || !pending.equals(step)
-                || cycle.savedAt(step.selection(), step.journal()).isNone()) return false;
+                || cycle.savedForLiveOrder(step.selection(), step.journal()).isNone()
+                || !matchesInventory(activeStorage, buffers)) return false;
+        advance();
+        return true;
+    }
+
+    private boolean matchesInventory(ShelterStorageRelocation.Observation activeStorage,
+            List<ShelterStorageRelocation.Observation> buffers) {
         var move = pending.selection().move();
-        boolean matchesInventory = switch (phase) {
+        return switch (phase) {
             case OUTBOUND -> plan.matchesBufferedMove(confirmed, move, activeStorage, buffers);
             case RETURNING -> plan.matchesRestoredMove(confirmed - stepsPerLeg, move, activeStorage, buffers);
             default -> false;
         };
-        if (!matchesInventory) return false;
+    }
+
+    private void advance() {
         pending = null;
         confirmed++;
         if (phase == Phase.RETURNING && confirmed == 2 * stepsPerLeg) phase = Phase.VERIFY_CLEANUP;
-        return true;
     }
 
     /** The caller still needs its separate block edit authority and native identity checks. */

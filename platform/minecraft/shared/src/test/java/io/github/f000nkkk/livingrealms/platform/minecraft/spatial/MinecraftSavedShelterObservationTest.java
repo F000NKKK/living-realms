@@ -555,7 +555,7 @@ final class MinecraftSavedShelterObservationTest {
                     step.journal());
             int expected = ordinal % 2 == 0 ? 3 : 19;
             assertEquals(expected, returning ? selection.move().targetSlot() : selection.move().sourceSlot());
-            verifyOrderStep(order, scope, stale, step, returning, returning ? temporary : source,
+            order = verifyOrderStep(order, plan, scope, stale, step, returning, returning ? temporary : source,
                     returning ? restored : temporary, registries, memory);
             assertTrue(Files.isRegularFile(step.journal()));
             if (ordinal == 1) {
@@ -582,7 +582,8 @@ final class MinecraftSavedShelterObservationTest {
         assertEquals(0, memory.reservedBytes());
     }
 
-    private void verifyOrderStep(MinecraftShelterStorageOrder order, MinecraftShelterStorageOrder.Scope scope,
+    private MinecraftShelterStorageOrder verifyOrderStep(MinecraftShelterStorageOrder order,
+            ShelterStorageRelocation.Plan plan, MinecraftShelterStorageOrder.Scope scope,
             MinecraftShelterStorageOrder.Scope stale, MinecraftShelterStorageOrder.Step step,
             boolean returning, SimpleContainer from, SimpleContainer to, RegistryAccess registries,
             MemoryBudget memory) throws Exception {
@@ -593,10 +594,12 @@ final class MinecraftSavedShelterObservationTest {
                 .toOptional().orElseThrow();
         var save = new MinecraftShelterStorageCycle.QuiescentSave(directory, VERSION, WORLD, registries,
                 DirectorySync::forceNio);
+        String identity;
         try (var cycle = new MinecraftShelterStorageCycle(selection, step.journal(), memory, worker::add)) {
             assertTrue(cycle.begin(prepared, DirectorySync::forceNio));
             worker.remove().run();
             assertEquals(MinecraftShelterStorageCycle.Phase.READY, cycle.poll());
+            identity = cycle.publishedIdentity().toOptional().orElseThrow();
             assertTrue(cycle.apply(selection, receipt -> MinecraftShelterStorageProbe.transferSlots(
                     selection, receipt, from, to, registries)));
             var active = returning ? orderContents(move.target(), to, registries)
@@ -607,24 +610,70 @@ final class MinecraftSavedShelterObservationTest {
             assertFalse(order.confirm(scope, step, cycle, active, buffers), "Memory effects do not advance the order");
             writeOrderBarrel(move.source(), from, registries);
             writeOrderBarrel(move.target(), to, registries);
-            assertTrue(cycle.verifySave(save));
-            assertFalse(order.confirm(scope, step, cycle, active, buffers));
+            // Interrupt the final move of each leg before the live cycle can acknowledge it.
+            if (selection.ordinal() % 2 == 0) {
+                assertTrue(cycle.verifySave(save));
+                assertFalse(order.confirm(scope, step, cycle, active, buffers));
+                worker.remove().run();
+                assertEquals(MinecraftShelterStorageCycle.Phase.SAVED, cycle.poll());
+                assertTrue(cycle.savedAt(selection, step.journal().resolveSibling("other.lrst")).isNone());
+                assertFalse(order.confirm(stale, step, cycle, active, buffers));
+                assertFalse(order.confirm(scope, step, cycle, active, List.of()));
+                // The journalled pair is correct, but another slot changed after the physical save.
+                var extra = new ArrayList<>(buffer.slots());
+                extra.set(26, some(move.expected()));
+                var changed = new ShelterStorageRelocation.Observation(buffer.site(), extra);
+                assertFalse(order.confirm(scope, step, cycle, active, List.of(changed)));
+                assertTrue(order.select(scope, active, buffers).isNone());
+                var freshSource = orderContents(move.source(), from, registries);
+                var freshTarget = orderContents(move.target(), to, registries);
+                assertTrue(order.confirm(scope, step, cycle, returning ? freshTarget : freshSource,
+                        List.of(returning ? freshSource : freshTarget)));
+                assertFalse(order.confirm(scope, step, cycle, active, buffers));
+            }
+        }
+        // Discard all in-memory order and cycle progress. Only the selected step and identity survive.
+        order.hold();
+        var active = returning ? orderContents(move.target(), to, registries)
+                : orderContents(move.source(), from, registries);
+        var buffer = returning ? orderContents(move.source(), from, registries)
+                : orderContents(move.target(), to, registries);
+        var buffers = List.of(buffer);
+        var refused = new MemoryBudget(0);
+        try (var recovery = new MinecraftShelterStorageCycle(selection, step.journal(), refused, worker::add)) {
+            assertFalse(recovery.verifyInterruptedSave(save, identity));
+            assertTrue(worker.isEmpty());
+            assertEquals(0, refused.reservedBytes());
+        }
+        try (var invalid = new MinecraftShelterStorageCycle(selection, step.journal(), memory, worker::add)) {
+            assertTrue(invalid.verifyInterruptedSave(save, "invalid"));
             worker.remove().run();
-            assertEquals(MinecraftShelterStorageCycle.Phase.SAVED, cycle.poll());
-            assertTrue(cycle.savedAt(selection, step.journal().resolveSibling("other.lrst")).isNone());
-            assertFalse(order.confirm(stale, step, cycle, active, buffers));
-            assertFalse(order.confirm(scope, step, cycle, active, List.of()));
-            // The journalled pair is correct, but another slot changed after the physical save.
-            var extra = new ArrayList<>(buffer.slots());
-            extra.set(26, some(move.expected()));
-            var changed = new ShelterStorageRelocation.Observation(buffer.site(), extra);
-            assertFalse(order.confirm(scope, step, cycle, active, List.of(changed)));
-            assertTrue(order.select(scope, active, buffers).isNone());
-            var freshSource = orderContents(move.source(), from, registries);
-            var freshTarget = orderContents(move.target(), to, registries);
-            assertTrue(order.confirm(scope, step, cycle, returning ? freshTarget : freshSource,
-                    List.of(returning ? freshSource : freshTarget)));
-            assertFalse(order.confirm(scope, step, cycle, active, buffers));
+            assertEquals(MinecraftShelterStorageCycle.Phase.UNCERTAIN, invalid.poll());
+            assertTrue(invalid.saved(selection).isNone());
+        }
+        try (var recovery = new MinecraftShelterStorageCycle(selection, step.journal(), memory, worker::add)) {
+            assertTrue(recovery.verifyInterruptedSave(save, identity));
+            assertFalse(recovery.begin(prepared, DirectorySync::forceNio));
+            assertFalse(recovery.apply(selection, ignored -> fail("Recovery must never replay a transfer")));
+            assertTrue(MinecraftShelterStorageOrder.resumeSaved(scope, plan, directory, selection, identity,
+                    recovery, active, buffers).isNone());
+            worker.remove().run();
+            assertEquals(MinecraftShelterStorageCycle.Phase.SAVED, recovery.poll());
+            assertTrue(recovery.savedForLiveOrder(selection, step.journal()).isNone());
+            assertTrue(MinecraftShelterStorageOrder.resumeSaved(stale, plan, directory, selection, identity,
+                    recovery, active, buffers).isNone());
+            assertTrue(MinecraftShelterStorageOrder.resumeSaved(scope, plan, directory.resolve("other"), selection,
+                    identity, recovery, active, buffers).isNone());
+            assertTrue(MinecraftShelterStorageOrder.resumeSaved(scope, plan, directory, selection, "wrong",
+                    recovery, active, buffers).isNone());
+            assertTrue(MinecraftShelterStorageOrder.resumeSaved(scope, plan, directory, selection, identity,
+                    recovery, active, List.of()).isNone());
+            var resumed = MinecraftShelterStorageOrder.resumeSaved(scope, plan, directory, selection, identity,
+                    recovery, active, buffers).toOptional().orElseThrow();
+            assertTrue(MinecraftShelterStorageOrder.resumeSaved(scope, plan, directory, selection, identity,
+                    recovery, active, buffers).isNone());
+            assertTrue(worker.isEmpty());
+            return resumed;
         }
     }
 
