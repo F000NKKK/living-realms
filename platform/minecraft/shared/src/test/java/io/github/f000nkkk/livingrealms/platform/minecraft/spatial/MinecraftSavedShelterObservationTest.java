@@ -589,13 +589,18 @@ final class MinecraftSavedShelterObservationTest {
             assertFalse(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries),
                     List.of(orderContents(bufferSite, temporary, registries))));
             session.close();
+            assertTrue(session.pollLookup().isNone());
+            assertFalse(session.beginLookup(scope, directory, memory));
             assertTrue(session.start(scope, plan, directory).isNone());
             assertFalse(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries), emptyBuffer));
             assertEquals(0, memory.reservedBytes());
             try (var successor = new MinecraftShelterStorageOrder.Session(reads::add)) {
                 assertTrue(successor.beginLookup(scope, directory, memory));
                 reads.remove().run();
-                assertTrue(successor.pollLookup().isSome());
+                successor.close();
+                assertTrue(successor.pollLookup().isNone());
+                assertFalse(successor.beginLookup(scope, directory, memory));
+                assertEquals(0, memory.reservedBytes());
             }
         }
     }
