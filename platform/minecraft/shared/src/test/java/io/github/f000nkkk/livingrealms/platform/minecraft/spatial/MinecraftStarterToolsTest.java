@@ -165,6 +165,22 @@ final class MinecraftStarterToolsTest {
         assertTrue(MinecraftStarterTools.plan(bin, output, MinecraftStarterTools.Tier.IRON).isNone());
     }
     @Test
+    void staleCraftingPlanRejectsMissingAndNegativeSlots() {
+        var bin = new SimpleContainer(stack(Items.OAK_LOG, 3), ItemStack.EMPTY,
+                ItemStack.EMPTY, ItemStack.EMPTY);
+        var plan = MinecraftStarterTools.plan(bin, result(), MinecraftStarterTools.Tier.WOODEN)
+                .toOptional().orElseThrow();
+        var smaller = new SimpleContainer(stack(Items.OAK_LOG, 3), ItemStack.EMPTY,
+                ItemStack.EMPTY);
+        assertFalse(MinecraftStarterTools.current(smaller, plan));
+        var invalid = new MinecraftStarterTools.Plan(MinecraftStarterTools.Tier.WOODEN,
+                List.of(new MinecraftStarterTools.Slot(-1, ItemStack.EMPTY, ItemStack.EMPTY)));
+        assertFalse(MinecraftStarterTools.current(bin, invalid));
+        assertEquals(3, smaller.getItem(0).getCount());
+        assertTrue(MinecraftStarterTools.current(bin, plan));
+    }
+
+    @Test
     void craftingPlanRespectsContainerSpecificStackLimit() {
         var limited = new SimpleContainer(8) {
             @Override
