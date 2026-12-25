@@ -143,6 +143,25 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void rejectsWrongToolTierAndMultipleToolsWithoutConsumingStock() {
+        var bin = new SimpleContainer(stack(Items.OAK_LOG, 4), ItemStack.EMPTY,
+                ItemStack.EMPTY, ItemStack.EMPTY);
+        for (var tool : List.of(stack(Items.STONE_PICKAXE, 1),
+                stack(Items.WOODEN_PICKAXE, 2), stack(Items.WOODEN_AXE, 1))) {
+            var output = new MinecraftStarterTools.Output(tool,
+                    stack(Items.OAK_PLANKS, 3), stack(Items.STICK, 2));
+            assertTrue(MinecraftStarterTools.plan(bin, output,
+                    MinecraftStarterTools.Tier.WOODEN).isNone());
+        }
+        assertEquals(4, bin.getItem(0).getCount());
+        for (int i = 1; i < bin.getContainerSize(); i++) {
+            assertTrue(bin.getItem(i).isEmpty());
+        }
+        assertTrue(MinecraftStarterTools.plan(bin, result(),
+                MinecraftStarterTools.Tier.WOODEN).isSome());
+    }
+
+    @Test
     void refusesMissingLogsOrAnyUnstorableResult() {
         var shortage = new SimpleContainer(stack(Items.OAK_LOG, 1), ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY);
         var full = new SimpleContainer(stack(Items.OAK_LOG, 2), stack(Items.COBBLESTONE, 64));
