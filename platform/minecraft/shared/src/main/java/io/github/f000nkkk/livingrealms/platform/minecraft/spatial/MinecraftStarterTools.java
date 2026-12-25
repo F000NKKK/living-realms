@@ -216,7 +216,10 @@ final class MinecraftStarterTools {
 
     /** Automatic crafting is still optional work until the native inventory publication. */
     static boolean automaticPlanCurrent(Container stock, Plan plan, boolean supplyNeeded) {
-        return supplyNeeded && plan.tier() == Tier.WOODEN && current(stock, plan) && needsStarterPickaxe(stock);
+        if (!supplyNeeded || !current(stock, plan) || MinecraftWorkTools.forBlock(stock,
+                net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 1).isSome()) return false;
+        return plan.tier() == Tier.WOODEN ? needsStarterPickaxe(stock, false)
+                : hasProcessedIngredients(stock, plan.tier());
     }
 
     static boolean apply(ServerLevel world, BarrelBlockEntity stock, Plan approved) {
