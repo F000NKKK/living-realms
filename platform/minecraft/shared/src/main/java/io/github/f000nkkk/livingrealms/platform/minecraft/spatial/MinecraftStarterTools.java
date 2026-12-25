@@ -110,7 +110,14 @@ final class MinecraftStarterTools {
     }
 
     static Option<Plan> plan(Container stock, Output result, Tier tier) {
-        if (stock == null || result.pickaxe().isEmpty()) return none();
+        if (stock == null) return none();
+        var expectedTool = switch (tier) {
+            case WOODEN -> Items.WOODEN_PICKAXE;
+            case STONE -> Items.STONE_PICKAXE;
+            case IRON -> Items.IRON_PICKAXE;
+        };
+        var tool = result.pickaxe();
+        if (!tool.is(expectedTool) || tool.getCount() != 1) return none();
         var current = NonNullList.withSize(stock.getContainerSize(), ItemStack.EMPTY);
         for (int i = 0; i < current.size(); i++) current.set(i, stock.getItem(i).copy());
         boolean ingredients = switch (tier) {
