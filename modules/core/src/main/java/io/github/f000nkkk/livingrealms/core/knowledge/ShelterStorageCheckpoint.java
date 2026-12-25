@@ -7,6 +7,8 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -27,9 +29,11 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
@@ -37,6 +41,8 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 public final class ShelterStorageCheckpoint {
     private static final int MAGIC = 0x4c525343;
     private static final int VERSION = 1;
+    private static final int CURSOR_MAGIC = 0x4c525350;
+    private static final int CURSOR_BYTES = 6 * Integer.BYTES;
     private static final int MAX_BYTES = 192 * 1024;
     private static final int MAX_ID = 512;
     private static final int DIGEST_LENGTH = 64;
@@ -45,14 +51,135 @@ public final class ShelterStorageCheckpoint {
     /** Supplied by the authenticated owner, never discovered by scanning a directory. */
     public record Key(UUID world, UUID order, Revision approval, NamespacedId dimension, int ordinal,
             Cuboid work, Cuboid territory) {
+        public Scope scope() {
+            return new Scope(world, order, approval, dimension, work, territory);
+        }
+
         public Path file(Path directory) {
             return directory.resolve(order + "-" + ordinal + ".lrsc");
         }
     }
 
+    /** The world owner selects the order, never a step number from directory contents. */
+    public record Scope(UUID world, UUID order, Revision approval, NamespacedId dimension,
+            Cuboid work, Cuboid territory) {
+        public Key key(int ordinal) {
+            return new Key(world, order, approval, dimension, ordinal, work, territory);
+        }
+
+        Path cursor(Path directory) {
+            return directory.resolve(order + ".lrsp");
+        }
+    }
+
+    /** Physical save evidence is separate from the owner-side inventory and cleanup gates. */
+    public record Current(Key key, Pending pending, boolean physicallySaved) {}
+
     public record Pending(Plan plan, Selection selection, String identity) {}
 
     private ShelterStorageCheckpoint() {}
+
+    /** Serialize competing writers without waiting for another process or the owner thread. */
+    private static void exclusive(Path directory, Scope scope, Operation operation) throws IOException {
+        var path = directory.resolve(scope.order() + ".lrsp.lock");
+        try (var channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS)) {
+            try (var lock = acquire(channel).toOptional().orElseThrow(() -> new IOException("Relocation cursor busy"))) {
+                operation.run();
+            }
+        }
+    }
+
+    private static Option<FileLock> acquire(FileChannel channel) throws IOException {
+        try {
+            return fromNullable(channel.tryLock());
+        } catch (OverlappingFileLockException busy) {
+            // Same-JVM contention has the same retry semantics as another process holding the lock.
+            return none();
+        }
+    }
+
+    @FunctionalInterface
+    private interface Operation {
+        void run() throws IOException;
+    }
+
+    /** Create the first cursor or advance exactly once from a physically saved predecessor. */
+    public static void start(Path directory, Key key, Pending pending, MemoryBudget memory,
+            DirectorySync sync) throws IOException {
+        var scope = key.scope();
+        exclusive(directory, scope, () -> {
+            if (key.ordinal() == 0) {
+                if (!Files.notExists(scope.cursor(directory), LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Relocation already started");
+                }
+            } else {
+                var previous = current(directory, scope, memory);
+                if (!previous.physicallySaved() || previous.key().ordinal() + 1 != key.ordinal()
+                        || !previous.pending().plan().equals(pending.plan())) {
+                    throw new IOException("Relocation predecessor mismatch");
+                }
+            }
+            publish(directory, key, pending, memory, sync);
+            writeCursor(directory, new Current(key, pending, false), memory, sync);
+        });
+    }
+
+    /** Called only by the detached verifier after both endpoints were forced and reread. */
+    public static void recordSave(Path directory, Key key, Selection selected, String identity,
+            MemoryBudget memory, DirectorySync sync) throws IOException {
+        exclusive(directory, key.scope(), () -> {
+            var head = current(directory, key.scope(), memory);
+            if (!key.equals(head.key()) || !selected.equals(head.pending().selection())
+                    || !identity.equals(head.pending().identity())) throw new IOException("Stale relocation proof");
+            // Repeat the force even when a previous replacement succeeded but its sync was uncertain.
+            writeCursor(directory, new Current(key, head.pending(), true), memory, sync);
+        });
+    }
+
+    private static byte[] cursorBytes(Current head) throws IOException {
+        var bytes = ByteBuffer.allocate(CURSOR_BYTES);
+        var checkpoint = encode(head.key(), head.pending());
+        bytes.putInt(CURSOR_MAGIC).putInt(VERSION).putInt(head.key().ordinal());
+        bytes.putInt(head.physicallySaved() ? 1 : 0);
+        bytes.putInt(ByteBuffer.wrap(checkpoint).getInt(checkpoint.length - Integer.BYTES));
+        bytes.putInt(checksum(bytes.array(), bytes.position()));
+        return bytes.array();
+    }
+
+    private static void writeCursor(Path directory, Current head, MemoryBudget memory, DirectorySync sync)
+            throws IOException {
+        var lease = reserve(memory);
+        try {
+            var path = head.key().scope().cursor(directory);
+            var bytes = cursorBytes(head);
+            if (AtomicFile.replaceAndSync(path, out -> out.write(bytes), sync) != DirectorySync.Outcome.FORCED) {
+                throw new IOException("Unconfirmed relocation cursor");
+            }
+            if (!Arrays.equals(bytes, read(path))) throw new IOException("Relocation cursor changed");
+        } finally {
+            lease.close();
+        }
+    }
+
+    /** Cold authenticated lookup. Missing, damaged or stale state grants no permission to replay. */
+    public static Current current(Path directory, Scope scope, MemoryBudget memory) throws IOException {
+        var lease = reserve(memory);
+        try {
+            var bytes = read(scope.cursor(directory));
+            if (bytes.length != CURSOR_BYTES) throw new IOException("Invalid relocation cursor length");
+            var data = ByteBuffer.wrap(bytes);
+            int payload = bytes.length - Integer.BYTES;
+            if (data.getInt(payload) != checksum(bytes, payload)) throw new IOException("Damaged relocation cursor");
+            var key = scope.key(data.getInt(2 * Integer.BYTES));
+            var pending = decode(key, read(key.file(directory)), memory);
+            var head = new Current(key, pending, data.getInt(3 * Integer.BYTES) == 1);
+            if (!Arrays.equals(bytes, cursorBytes(head))) throw new IOException("Mismatched relocation cursor");
+            return head;
+        } finally {
+            lease.close();
+        }
+    }
 
     public static void publish(Path directory, Key key, Pending pending, MemoryBudget memory,
             DirectorySync sync) throws IOException {

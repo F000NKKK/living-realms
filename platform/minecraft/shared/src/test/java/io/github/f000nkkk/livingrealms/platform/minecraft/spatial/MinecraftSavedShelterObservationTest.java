@@ -652,7 +652,10 @@ final class MinecraftSavedShelterObservationTest {
         }
         // Recreate the pending step from the independently addressed file.
         order.hold();
-        var pending = ShelterStorageCheckpoint.load(directory, key, memory);
+        var cursor = ShelterStorageCheckpoint.current(directory, key.scope(), memory);
+        assertEquals(key, cursor.key());
+        assertEquals(selection.ordinal() % 2 == 0, cursor.physicallySaved());
+        var pending = cursor.pending();
         assertEquals(plan, pending.plan());
         assertEquals(selection, pending.selection());
         var identity = pending.identity();
@@ -665,24 +668,25 @@ final class MinecraftSavedShelterObservationTest {
         var buffers = List.of(buffer);
         var refused = new MemoryBudget(0);
         try (var recovery = new MinecraftShelterStorageCycle(savedStep, step.journal(), refused, worker::add)) {
-            assertFalse(recovery.verifyInterruptedSave(save, identity));
+            assertFalse(recovery.verifyInterruptedSave(save, cursor.key(), identity));
             assertTrue(worker.isEmpty());
             assertEquals(0, refused.reservedBytes());
         }
         try (var invalid = new MinecraftShelterStorageCycle(savedStep, step.journal(), memory, worker::add)) {
-            assertTrue(invalid.verifyInterruptedSave(save, "invalid"));
+            assertTrue(invalid.verifyInterruptedSave(save, cursor.key(), "invalid"));
             worker.remove().run();
             assertEquals(MinecraftShelterStorageCycle.Phase.UNCERTAIN, invalid.poll());
             assertTrue(invalid.saved(selection).isNone());
         }
         try (var recovery = new MinecraftShelterStorageCycle(savedStep, step.journal(), memory, worker::add)) {
-            assertTrue(recovery.verifyInterruptedSave(save, identity));
+            assertTrue(recovery.verifyInterruptedSave(save, cursor.key(), identity));
             assertFalse(recovery.begin(prepared, DirectorySync::forceNio));
             assertFalse(recovery.apply(selection, ignored -> fail("Recovery must never replay a transfer")));
             assertTrue(MinecraftShelterStorageOrder.resumeSaved(scope, savedPlan, directory, savedStep, identity,
                     recovery, active, buffers).isNone());
             worker.remove().run();
             assertEquals(MinecraftShelterStorageCycle.Phase.SAVED, recovery.poll());
+            assertTrue(ShelterStorageCheckpoint.current(directory, key.scope(), memory).physicallySaved());
             assertTrue(recovery.savedForLiveOrder(savedStep, step.journal()).isNone());
             assertTrue(MinecraftShelterStorageOrder.resumeSaved(stale, savedPlan, directory, savedStep, identity,
                     recovery, active, buffers).isNone());

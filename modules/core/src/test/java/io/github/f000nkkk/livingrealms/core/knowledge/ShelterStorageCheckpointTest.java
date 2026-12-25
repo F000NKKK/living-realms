@@ -156,4 +156,77 @@ final class ShelterStorageCheckpointTest {
         Files.write(key(0).file(directory), bytes);
         rejectRead(directory, key(0));
     }
+
+    @Test
+    void currentStepRequiresSavedPredecessorAndRejectsLateProofs(@TempDir Path directory) throws IOException {
+        var first = pending(0);
+        var second = pending(1);
+        var scope = key(0).scope();
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.current(directory, scope, memory));
+        ShelterStorageCheckpoint.start(directory, key(0), first, memory, SYNC);
+        var initial = ShelterStorageCheckpoint.current(directory, scope, memory);
+        assertEquals(first, initial.pending());
+        assertFalse(initial.physicallySaved());
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.start(directory, key(0), first, memory, SYNC));
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.start(directory, key(1), second, memory, SYNC));
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.recordSave(directory, key(0),
+                second.selection(), IDENTITY, memory, SYNC));
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.recordSave(directory, key(0),
+                first.selection(), "changed", memory, SYNC));
+        assertEquals(initial, ShelterStorageCheckpoint.current(directory, scope, memory));
+        ShelterStorageCheckpoint.recordSave(directory, key(0), first.selection(), IDENTITY, memory, SYNC);
+        assertTrue(ShelterStorageCheckpoint.current(directory, scope, memory).physicallySaved());
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.start(directory, key(2), second, memory, SYNC));
+        var plan = first.plan();
+        var changed = new Plan(plan.original(), site(3), plan.buffers(), plan.transfers());
+        var altered = new Pending(changed, second.selection(), IDENTITY);
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.start(directory, key(1), altered, memory, SYNC));
+        assertFalse(Files.exists(key(1).file(directory)));
+        ShelterStorageCheckpoint.start(directory, key(1), second, memory, SYNC);
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.recordSave(directory, key(0),
+                first.selection(), IDENTITY, memory, SYNC));
+        var next = ShelterStorageCheckpoint.current(directory, scope, memory);
+        assertFalse(next.physicallySaved());
+        assertEquals(second, next.pending());
+        assertTrue(Files.exists(key(0).file(directory)));
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void cursorIsExclusiveAndDamagedStateNeverFallsBackToAnOlderFile(@TempDir Path directory) throws IOException {
+        var scope = key(0).scope();
+        var first = pending(0);
+        ShelterStorageCheckpoint.start(directory, key(0), first, memory, path -> {
+            assertThrows(IOException.class, () -> ShelterStorageCheckpoint.start(path, key(0), first, memory, SYNC));
+            return DirectorySync.Outcome.FORCED;
+        });
+        var cursor = scope.cursor(directory);
+        var original = Files.readAllBytes(cursor);
+        var changed = original.clone();
+        changed[changed.length - 1] ^= 1;
+        for (var bytes : List.of(changed, new byte[0])) {
+            Files.write(cursor, bytes);
+            assertThrows(IOException.class, () -> ShelterStorageCheckpoint.current(directory, scope, memory));
+        }
+        var wrongVersion = original.clone();
+        wrongVersion[Integer.BYTES] ^= 1;
+        var crc = new CRC32C();
+        int payload = wrongVersion.length - Integer.BYTES;
+        crc.update(wrongVersion, 0, payload);
+        ByteBuffer.wrap(wrongVersion).putInt(payload, (int) crc.getValue());
+        Files.write(cursor, wrongVersion);
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.current(directory, scope, memory));
+        Files.write(cursor, original);
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.recordSave(directory, key(0),
+                first.selection(), IDENTITY, memory, ignored -> DirectorySync.Outcome.UNSUPPORTED));
+        ShelterStorageCheckpoint.recordSave(directory, key(0), first.selection(), IDENTITY, memory, SYNC);
+        assertTrue(ShelterStorageCheckpoint.current(directory, scope, memory).physicallySaved());
+        assertThrows(IOException.class, () -> ShelterStorageCheckpoint.recordSave(directory, key(0),
+                first.selection(), IDENTITY, memory, path -> {
+                    Files.write(cursor, changed);
+                    return DirectorySync.Outcome.FORCED;
+                }));
+        assertEquals(first, ShelterStorageCheckpoint.load(directory, key(0), memory));
+        assertEquals(0, memory.reservedBytes());
+    }
 }
