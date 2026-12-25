@@ -121,6 +121,7 @@ final class MinecraftShelterStorageOrder {
     private Phase phase = Phase.OUTBOUND;
     private int confirmed;
     private Step pending;
+    private MinecraftShelterStorageCycle admittedCycle;
 
     private MinecraftShelterStorageOrder(Scope scope, ShelterStorageRelocation.Plan plan, Path journalDirectory) {
         this.scope = requireNonNull(scope);
@@ -150,8 +151,10 @@ final class MinecraftShelterStorageOrder {
     /** Recheck the live approval and bind this exact journal before dispatching any I/O. */
     boolean begin(Scope approval, Step step, MinecraftShelterStorageCycle cycle,
             MinecraftShelterStorageProbe.PreparedTransfer prepared, DirectorySync host) {
-        if (!matches(approval) || pending == null || !pending.equals(step)) return false;
-        return cycle.beginOrder(prepared, host, scope.key(confirmed), plan, step.journal());
+        if (!matches(approval) || pending == null || !pending.equals(step) || admittedCycle != null) return false;
+        if (!cycle.beginOrder(prepared, host, scope.key(confirmed), plan, step.journal())) return false;
+        admittedCycle = cycle;
+        return true;
     }
 
     private Step stepFor(ShelterStorageTransferJournal.Selection selected) {
@@ -188,6 +191,7 @@ final class MinecraftShelterStorageOrder {
     boolean confirm(Scope approval, Step step, MinecraftShelterStorageCycle cycle,
             ShelterStorageRelocation.Observation activeStorage, List<ShelterStorageRelocation.Observation> buffers) {
         if (!matches(approval) || pending == null || !pending.equals(step)
+                || admittedCycle != cycle
                 || cycle.savedForLiveOrder(step.selection(), step.journal(), scope, plan).isNone()
                 || !matchesInventory(activeStorage, buffers)) return false;
         advance();
@@ -205,6 +209,7 @@ final class MinecraftShelterStorageOrder {
     }
 
     private void advance() {
+        admittedCycle = null;
         pending = null;
         confirmed++;
         if (phase == Phase.RETURNING && confirmed == 2 * stepsPerLeg) phase = Phase.VERIFY_CLEANUP;
@@ -243,6 +248,7 @@ final class MinecraftShelterStorageOrder {
     void hold() {
         checkOwner();
         phase = Phase.HOLD;
+        admittedCycle = null;
         pending = null;
     }
 
