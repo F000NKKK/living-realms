@@ -41,6 +41,7 @@ final class MinecraftShelterStorageOrder {
         private Scope recovering;
         private Path recoveryDirectory;
         private ShelterStorageCheckpoint.Current loaded;
+        private MinecraftShelterStorageCycle recoveryCycle;
 
         Session() { lookup = new SingleFlight<>(); }
 
@@ -86,14 +87,29 @@ final class MinecraftShelterStorageOrder {
             return some(active);
         }
 
+        /** Admit exactly one recovery worker against the cursor loaded by this session. */
+        boolean beginVerification(Scope scope, MinecraftShelterStorageCycle cycle,
+                MinecraftShelterStorageCycle.QuiescentSave save) {
+            if (!available() || loaded == null || !recovering.equals(scope)) return false;
+            if (recoveryCycle != null) {
+                if (recoveryCycle.phase() != MinecraftShelterStorageCycle.Phase.CLOSED) return false;
+                recoveryCycle = null;
+            }
+            if (!cycle.verifyInterruptedSave(save, loaded)) return false;
+            recoveryCycle = cycle;
+            return true;
+        }
+
         Option<MinecraftShelterStorageOrder> resume(Scope scope, Path directory,
                 ShelterStorageCheckpoint.Pending checkpoint, MinecraftShelterStorageCycle verification,
                 ShelterStorageRelocation.Observation activeStorage, List<ShelterStorageRelocation.Observation> buffers) {
             if (!available() || loaded == null || !recovering.equals(scope)
                     || !recoveryDirectory.equals(directory.toAbsolutePath().normalize())
-                    || !loaded.pending().equals(checkpoint)) return none();
+                    || !loaded.pending().equals(checkpoint) || recoveryCycle != verification) return none();
             var restored = resumeSaved(scope, directory, checkpoint, verification, activeStorage, buffers);
             restored.inspect(order -> {
+                verification.close();
+                recoveryCycle = null;
                 active = order;
                 loaded = null;
                 recovering = null;
@@ -126,6 +142,10 @@ final class MinecraftShelterStorageOrder {
             active = null;
             loaded = null;
             lookup.await();
+            if (recoveryCycle != null) {
+                recoveryCycle.close();
+                recoveryCycle = null;
+            }
             recovering = null;
             recoveryDirectory = null;
             if (ownership != null) {
