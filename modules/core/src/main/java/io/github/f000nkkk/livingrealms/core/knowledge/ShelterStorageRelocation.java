@@ -219,7 +219,8 @@ public final class ShelterStorageRelocation {
         }
         var admission = budget.reserve((long) PLAN_BYTES_PER_SLOT * (source.slots() + candidates.size()));
         if (admission.isErr()) return err(Failure.MEMORY_REFUSED);
-        try (var scratch = admission.ok().toOptional().orElseThrow()) {
+        var scratch = admission.ok().toOptional().orElseThrow();
+        try {
             var available = new ArrayList<Site>();
             for (var site : candidates) {
                 if (!outside(site, source, work, territory) || site.footprint().intersects(restored.footprint())
@@ -242,6 +243,8 @@ public final class ShelterStorageRelocation {
                 transfers.add(new Transfer(slot, selected.size() - 1, nextSlot++));
             }
             return ok(new Plan(original, restored, selected, transfers));
+        } finally {
+            scratch.close();
         }
     }
 

@@ -323,6 +323,24 @@ final class ShelterStorageRelocationTest {
     }
 
     @Test
+    void releasesPlanningReservationWhenCandidateReadFails() {
+        var original = new ShelterStorageRelocation.Observation(doubleChest(1), slots(54, 1));
+        var budget = new MemoryBudget(5000);
+        var candidates = new java.util.AbstractList<ShelterStorageRelocation.Site>() {
+            @Override public int size() { return 2; }
+
+            @Override public ShelterStorageRelocation.Site get(int index) {
+                if (index == 0) return barrel(10);
+                assertTrue(budget.reservedBytes() > 0);
+                throw new IllegalStateException("Candidate snapshot lost");
+            }
+        };
+        assertThrows(IllegalStateException.class, () -> ShelterStorageRelocation.plan(
+                original, WORK, TERRITORY, doubleChest(7), candidates, budget));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void maximumCandidateListSelectsLargestFirstWithinExactScratchBudget() {
         var original = new ShelterStorageRelocation.Observation(doubleChest(1), slots(54, 28));
         var target = doubleChest(7);

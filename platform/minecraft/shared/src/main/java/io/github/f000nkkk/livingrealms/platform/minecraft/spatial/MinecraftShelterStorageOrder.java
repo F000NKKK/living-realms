@@ -64,10 +64,18 @@ final class MinecraftShelterStorageOrder {
         });
     }
 
-    /** A slot is uncommitted even if Minecraft memory already contains the intended result. */
-    boolean confirm(Scope approval, Step step, MinecraftShelterStorageCycle cycle) {
+    /** Supply fresh owner observations after save. A mismatch retains the pending step for reinspection. */
+    boolean confirm(Scope approval, Step step, MinecraftShelterStorageCycle cycle,
+            ShelterStorageRelocation.Observation activeStorage, List<ShelterStorageRelocation.Observation> buffers) {
         if (!matches(approval) || pending == null || !pending.equals(step)
                 || cycle.savedAt(step.selection(), step.journal()).isNone()) return false;
+        var move = pending.selection().move();
+        boolean matchesInventory = switch (phase) {
+            case OUTBOUND -> plan.matchesBufferedMove(confirmed, move, activeStorage, buffers);
+            case RETURNING -> plan.matchesRestoredMove(confirmed - stepsPerLeg, move, activeStorage, buffers);
+            default -> false;
+        };
+        if (!matchesInventory) return false;
         pending = null;
         confirmed++;
         if (phase == Phase.RETURNING && confirmed == 2 * stepsPerLeg) phase = Phase.VERIFY_CLEANUP;

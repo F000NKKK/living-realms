@@ -555,7 +555,7 @@ final class MinecraftSavedShelterObservationTest {
                     step.journal());
             int expected = ordinal % 2 == 0 ? 3 : 19;
             assertEquals(expected, returning ? selection.move().targetSlot() : selection.move().sourceSlot());
-            verifyOrderStep(order, scope, stale, step, returning ? temporary : source,
+            verifyOrderStep(order, scope, stale, step, returning, returning ? temporary : source,
                     returning ? restored : temporary, registries, memory);
             assertTrue(Files.isRegularFile(step.journal()));
             if (ordinal == 1) {
@@ -584,7 +584,8 @@ final class MinecraftSavedShelterObservationTest {
 
     private void verifyOrderStep(MinecraftShelterStorageOrder order, MinecraftShelterStorageOrder.Scope scope,
             MinecraftShelterStorageOrder.Scope stale, MinecraftShelterStorageOrder.Step step,
-            SimpleContainer from, SimpleContainer to, RegistryAccess registries, MemoryBudget memory) throws Exception {
+            boolean returning, SimpleContainer from, SimpleContainer to, RegistryAccess registries,
+            MemoryBudget memory) throws Exception {
         var selection = step.selection();
         var move = selection.move();
         var worker = new java.util.ArrayDeque<Runnable>();
@@ -598,17 +599,32 @@ final class MinecraftSavedShelterObservationTest {
             assertEquals(MinecraftShelterStorageCycle.Phase.READY, cycle.poll());
             assertTrue(cycle.apply(selection, receipt -> MinecraftShelterStorageProbe.transferSlots(
                     selection, receipt, from, to, registries)));
-            assertFalse(order.confirm(scope, step, cycle), "Memory effects do not advance the order");
+            var active = returning ? orderContents(move.target(), to, registries)
+                    : orderContents(move.source(), from, registries);
+            var buffer = returning ? orderContents(move.source(), from, registries)
+                    : orderContents(move.target(), to, registries);
+            var buffers = List.of(buffer);
+            assertFalse(order.confirm(scope, step, cycle, active, buffers), "Memory effects do not advance the order");
             writeOrderBarrel(move.source(), from, registries);
             writeOrderBarrel(move.target(), to, registries);
             assertTrue(cycle.verifySave(save));
-            assertFalse(order.confirm(scope, step, cycle));
+            assertFalse(order.confirm(scope, step, cycle, active, buffers));
             worker.remove().run();
             assertEquals(MinecraftShelterStorageCycle.Phase.SAVED, cycle.poll());
             assertTrue(cycle.savedAt(selection, step.journal().resolveSibling("other.lrst")).isNone());
-            assertFalse(order.confirm(stale, step, cycle));
-            assertTrue(order.confirm(scope, step, cycle));
-            assertFalse(order.confirm(scope, step, cycle));
+            assertFalse(order.confirm(stale, step, cycle, active, buffers));
+            assertFalse(order.confirm(scope, step, cycle, active, List.of()));
+            // The journalled pair is correct, but another slot changed after the physical save.
+            var extra = new ArrayList<>(buffer.slots());
+            extra.set(26, some(move.expected()));
+            var changed = new ShelterStorageRelocation.Observation(buffer.site(), extra);
+            assertFalse(order.confirm(scope, step, cycle, active, List.of(changed)));
+            assertTrue(order.select(scope, active, buffers).isNone());
+            var freshSource = orderContents(move.source(), from, registries);
+            var freshTarget = orderContents(move.target(), to, registries);
+            assertTrue(order.confirm(scope, step, cycle, returning ? freshTarget : freshSource,
+                    List.of(returning ? freshSource : freshTarget)));
+            assertFalse(order.confirm(scope, step, cycle, active, buffers));
         }
     }
 
