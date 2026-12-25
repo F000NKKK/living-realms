@@ -544,6 +544,11 @@ final class MinecraftSavedShelterObservationTest {
         var session = new MinecraftShelterStorageOrder.Session(reads::add);
         var order = session.start(scope, plan, directory).toOptional().orElseThrow();
         assertTrue(session.start(scope, plan, directory).isNone());
+        try (var competing = new MinecraftShelterStorageOrder.Session(reads::add)) {
+            assertTrue(competing.start(scope, plan, directory).isNone());
+            assertFalse(competing.beginLookup(stale, directory, memory));
+            assertTrue(reads.isEmpty());
+        }
 
         assertFalse(order.observeRestoredStorage(scope, orderContents(restoredSite, restored, registries),
                 List.of(orderContents(bufferSite, temporary, registries))));
