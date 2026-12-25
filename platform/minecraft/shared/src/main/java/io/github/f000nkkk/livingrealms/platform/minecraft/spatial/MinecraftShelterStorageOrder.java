@@ -95,7 +95,9 @@ final class MinecraftShelterStorageOrder {
                 if (recoveryCycle.phase() != MinecraftShelterStorageCycle.Phase.CLOSED) return false;
                 recoveryCycle = null;
             }
-            if (!cycle.verifyInterruptedSave(save, loaded)) return false;
+            var expectedJournal = recoveryDirectory.resolve(scope.order() + "-"
+                    + loaded.pending().selection().ordinal() + ".lrst");
+            if (!cycle.verifyInterruptedSave(save, loaded, expectedJournal)) return false;
             recoveryCycle = cycle;
             return true;
         }
