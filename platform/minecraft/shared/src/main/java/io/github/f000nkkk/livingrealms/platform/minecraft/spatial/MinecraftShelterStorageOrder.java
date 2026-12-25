@@ -241,6 +241,7 @@ final class MinecraftShelterStorageOrder {
                 || admittedCycle != cycle
                 || cycle.savedForLiveOrder(step.selection(), step.journal(), scope, plan).isNone()
                 || !matchesInventory(activeStorage, buffers)) return false;
+        cycle.close();
         advance();
         return true;
     }
