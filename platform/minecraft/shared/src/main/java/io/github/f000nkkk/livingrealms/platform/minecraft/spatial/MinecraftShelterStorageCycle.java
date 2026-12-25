@@ -363,6 +363,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     /** Blocking drain belongs to server shutdown, not the tick/cancel path. Never touches pending files. */
     @Override public void close() {
         checkOwner();
+        if (phase == Phase.CLOSED) return;
         if (phase == Phase.APPLYING) throw new IllegalStateException("Cannot close while editing native storage");
         try {
             pending.await();
