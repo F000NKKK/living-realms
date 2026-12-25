@@ -740,6 +740,11 @@ final class MinecraftSavedShelterObservationTest {
         }
         try (var recovery = new MinecraftShelterStorageCycle(savedStep, step.journal(), memory, worker::add)) {
             assertFalse(session.beginVerification(stale, recovery, save));
+            try (var foreignJournal = new MinecraftShelterStorageCycle(savedStep,
+                    step.journal().resolveSibling("foreign.lrst"), memory, worker::add)) {
+                assertFalse(session.beginVerification(scope, foreignJournal, save));
+                assertTrue(worker.isEmpty());
+            }
             assertTrue(session.beginVerification(scope, recovery, save));
             try (var duplicate = new MinecraftShelterStorageCycle(savedStep, step.journal(), memory, worker::add)) {
                 assertFalse(session.beginVerification(scope, duplicate, save));
