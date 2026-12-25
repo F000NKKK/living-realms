@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
@@ -29,6 +31,9 @@ final class MinecraftShelterStorageOrder {
 
     /** One active relocation per starter builder, owned by its server thread. */
     static final class Session implements AutoCloseable {
+        private record Ownership(UUID world, UUID order) {}
+        private static final ConcurrentHashMap<Ownership, Session> OWNERS = new ConcurrentHashMap<>();
+        private Ownership ownership;
         private final Thread owner = Thread.currentThread();
         private MinecraftShelterStorageOrder active;
         private boolean closed;
@@ -48,6 +53,7 @@ final class MinecraftShelterStorageOrder {
             var path = directory.toAbsolutePath().normalize();
             if (active != null && (!active.scope.equals(scope) || !active.journalDirectory.equals(path))) return false;
             if (recovering != null && (!recovering.equals(scope) || !recoveryDirectory.equals(path))) return false;
+            if (!claim(scope)) return false;
             recovering = requireNonNull(scope);
             recoveryDirectory = path;
             try {
@@ -72,6 +78,9 @@ final class MinecraftShelterStorageOrder {
 
         Option<MinecraftShelterStorageOrder> start(Scope scope, ShelterStorageRelocation.Plan plan, Path directory) {
             if (!available() || active != null || recovering != null) return none();
+            requireNonNull(plan);
+            requireNonNull(directory);
+            if (!claim(scope)) return none();
             active = new MinecraftShelterStorageOrder(scope, plan, directory);
             return some(active);
         }
@@ -92,6 +101,14 @@ final class MinecraftShelterStorageOrder {
             return restored;
         }
 
+        private boolean claim(Scope scope) {
+            var key = new Ownership(scope.world(), scope.order());
+            if (ownership != null) return ownership.equals(key);
+            if (OWNERS.putIfAbsent(key, this) != null) return false;
+            ownership = key;
+            return true;
+        }
+
         private boolean available() {
             checkThread();
             return !closed && !lookup.isOccupied() && (active == null || active.phase() == Phase.HOLD);
@@ -108,6 +125,10 @@ final class MinecraftShelterStorageOrder {
             active = null;
             loaded = null;
             lookup.await();
+            if (ownership != null) {
+                OWNERS.remove(ownership, this);
+                ownership = null;
+            }
         }
     }
 
