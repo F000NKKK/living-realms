@@ -155,7 +155,8 @@ final class MinecraftStarterTools {
 
     static boolean current(Container stock, Plan plan) {
         return stock != null && plan.slots().stream()
-                .allMatch(slot -> ItemStack.matches(stock.getItem(slot.index()), slot.before()));
+                .allMatch(slot -> slot.index() >= 0 && slot.index() < stock.getContainerSize()
+                        && ItemStack.matches(stock.getItem(slot.index()), slot.before()));
     }
 
     /** Automatic crafting is still optional work until the native inventory publication. */
