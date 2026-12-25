@@ -541,57 +541,63 @@ final class MinecraftSavedShelterObservationTest {
         var stale = new ShelterStorageCheckpoint.Scope(scope.world(), scope.order(), new Revision(2),
                 WORLD, scope.work(), territory);
         var reads = new java.util.ArrayDeque<Runnable>();
-        var session = new MinecraftShelterStorageOrder.Session(reads::add);
-        var order = session.start(scope, plan, directory).toOptional().orElseThrow();
-        assertTrue(session.start(scope, plan, directory).isNone());
-        try (var competing = new MinecraftShelterStorageOrder.Session(reads::add)) {
-            assertTrue(competing.start(scope, plan, directory).isNone());
-            assertFalse(competing.beginLookup(stale, directory, memory));
-            assertTrue(reads.isEmpty());
-        }
+        try (var session = new MinecraftShelterStorageOrder.Session(reads::add)) {
+            var order = session.start(scope, plan, directory).toOptional().orElseThrow();
+            assertTrue(session.start(scope, plan, directory).isNone());
+            try (var competing = new MinecraftShelterStorageOrder.Session(reads::add)) {
+                assertTrue(competing.start(scope, plan, directory).isNone());
+                assertFalse(competing.beginLookup(stale, directory, memory));
+                assertTrue(reads.isEmpty());
+            }
 
-        assertFalse(order.observeRestoredStorage(scope, orderContents(restoredSite, restored, registries),
-                List.of(orderContents(bufferSite, temporary, registries))));
-        for (int ordinal = 0; ordinal < 4; ordinal++) {
-            boolean returning = ordinal >= 2;
-            var activeSite = returning ? restoredSite : originalSite;
-            var active = returning ? restored : source;
-            var buffer = List.of(orderContents(bufferSite, temporary, registries));
-            assertTrue(order.select(stale, orderContents(activeSite, active, registries), buffer).isNone());
-            var step = order.select(scope, orderContents(activeSite, active, registries), buffer)
-                    .toOptional().orElseThrow();
-            var selection = step.selection();
-            assertEquals(ordinal, selection.ordinal());
-            assertEquals(directory.resolve(scope.order() + "-" + ordinal + ".lrst").toAbsolutePath(),
-                    step.journal());
-            int expected = ordinal % 2 == 0 ? 3 : 19;
-            assertEquals(expected, returning ? selection.move().targetSlot() : selection.move().sourceSlot());
-            order = verifyOrderStep(session, reads, order, plan, scope, stale, step, returning,
-                    returning ? temporary : source, returning ? restored : temporary, registries, memory);
-            assertTrue(Files.isRegularFile(step.journal()));
-            if (ordinal == 1) {
-                buffer = List.of(orderContents(bufferSite, temporary, registries));
-                var empty = orderContents(originalSite, source, registries);
-                assertFalse(order.readyToMoveEmptyOriginal(stale, empty, buffer));
-                assertTrue(order.readyToMoveEmptyOriginal(scope, empty, buffer));
-                assertTrue(order.select(scope, orderContents(restoredSite, restored, registries), buffer).isNone());
-                assertFalse(order.observeRestoredStorage(scope, orderContents(originalSite, source, registries), buffer));
-                assertTrue(order.observeRestoredStorage(scope, orderContents(restoredSite, restored, registries), buffer));
+            assertFalse(order.observeRestoredStorage(scope, orderContents(restoredSite, restored, registries),
+                    List.of(orderContents(bufferSite, temporary, registries))));
+            for (int ordinal = 0; ordinal < 4; ordinal++) {
+                boolean returning = ordinal >= 2;
+                var activeSite = returning ? restoredSite : originalSite;
+                var active = returning ? restored : source;
+                var buffer = List.of(orderContents(bufferSite, temporary, registries));
+                assertTrue(order.select(stale, orderContents(activeSite, active, registries), buffer).isNone());
+                var step = order.select(scope, orderContents(activeSite, active, registries), buffer)
+                        .toOptional().orElseThrow();
+                var selection = step.selection();
+                assertEquals(ordinal, selection.ordinal());
+                assertEquals(directory.resolve(scope.order() + "-" + ordinal + ".lrst").toAbsolutePath(),
+                        step.journal());
+                int expected = ordinal % 2 == 0 ? 3 : 19;
+                assertEquals(expected, returning ? selection.move().targetSlot() : selection.move().sourceSlot());
+                order = verifyOrderStep(session, reads, order, plan, scope, stale, step, returning,
+                        returning ? temporary : source, returning ? restored : temporary, registries, memory);
+                assertTrue(Files.isRegularFile(step.journal()));
+                if (ordinal == 1) {
+                    buffer = List.of(orderContents(bufferSite, temporary, registries));
+                    var empty = orderContents(originalSite, source, registries);
+                    assertFalse(order.readyToMoveEmptyOriginal(stale, empty, buffer));
+                    assertTrue(order.readyToMoveEmptyOriginal(scope, empty, buffer));
+                    assertTrue(order.select(scope, orderContents(restoredSite, restored, registries), buffer).isNone());
+                    assertFalse(order.observeRestoredStorage(scope, orderContents(originalSite, source, registries), buffer));
+                    assertTrue(order.observeRestoredStorage(scope, orderContents(restoredSite, restored, registries), buffer));
+                }
+            }
+            assertEquals(MinecraftShelterStorageOrder.Phase.VERIFY_CLEANUP, order.phase());
+            assertEquals(record.slots(), orderContents(restoredSite, restored, registries).slots());
+            assertTrue(ItemStack.matches(first, restored.getItem(3)));
+            assertTrue(ItemStack.matches(second, restored.getItem(19)));
+            var emptyBuffer = List.of(orderContents(bufferSite, temporary, registries));
+            assertTrue(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries), emptyBuffer));
+            temporary.setItem(26, second.copy());
+            assertFalse(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries),
+                    List.of(orderContents(bufferSite, temporary, registries))));
+            session.close();
+            assertTrue(session.start(scope, plan, directory).isNone());
+            assertFalse(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries), emptyBuffer));
+            assertEquals(0, memory.reservedBytes());
+            try (var successor = new MinecraftShelterStorageOrder.Session(reads::add)) {
+                assertTrue(successor.beginLookup(scope, directory, memory));
+                reads.remove().run();
+                assertTrue(successor.pollLookup().isSome());
             }
         }
-        assertEquals(MinecraftShelterStorageOrder.Phase.VERIFY_CLEANUP, order.phase());
-        assertEquals(record.slots(), orderContents(restoredSite, restored, registries).slots());
-        assertTrue(ItemStack.matches(first, restored.getItem(3)));
-        assertTrue(ItemStack.matches(second, restored.getItem(19)));
-        var emptyBuffer = List.of(orderContents(bufferSite, temporary, registries));
-        assertTrue(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries), emptyBuffer));
-        temporary.setItem(26, second.copy());
-        assertFalse(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries),
-                List.of(orderContents(bufferSite, temporary, registries))));
-        session.close();
-        assertTrue(session.start(scope, plan, directory).isNone());
-        assertFalse(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries), emptyBuffer));
-        assertEquals(0, memory.reservedBytes());
     }
 
     private MinecraftShelterStorageOrder verifyOrderStep(MinecraftShelterStorageOrder.Session session,
