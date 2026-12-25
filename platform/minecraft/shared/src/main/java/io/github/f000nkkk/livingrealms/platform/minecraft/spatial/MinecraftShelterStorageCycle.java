@@ -7,6 +7,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BooleanSupplier;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageCheckpoint;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageRelocation;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
@@ -61,6 +63,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     private MinecraftSavedShelterObservation.StoragePhysicalEvidence evidence;
     private IOException fault;
     private ServerLevel nativeSaveLevel;
+    private boolean checkpointedOrder;
     private boolean recoveryOnly;
     private boolean recoveryClaimed;
 
@@ -90,6 +93,31 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     }
 
     boolean begin(MinecraftShelterStorageProbe.PreparedTransfer prepared, DirectorySync host) {
+        return publish(prepared, host, ignored -> {});
+    }
+
+    /** The detached worker must finish both files before the owner can apply a relocation. */
+    boolean beginOrder(MinecraftShelterStorageProbe.PreparedTransfer prepared, DirectorySync host,
+            ShelterStorageCheckpoint.Key key, ShelterStorageRelocation.Plan plan) {
+        checkOwner();
+        if (!key.order().equals(selected.order()) || !key.dimension().equals(selected.dimension())
+                || !key.approval().equals(selected.approval()) || key.ordinal() != selected.ordinal()) return false;
+        var directory = journal.getParent();
+        var current = selected;
+        var budget = memory;
+        boolean accepted = publish(prepared, host, durable -> ShelterStorageCheckpoint.publish(directory, key,
+                new ShelterStorageCheckpoint.Pending(plan, current, durable.identity()), budget, host));
+        if (accepted) checkpointedOrder = true;
+        return accepted;
+    }
+
+    @FunctionalInterface
+    private interface CheckpointWriter {
+        void write(MinecraftShelterStorageProbe.DurableTransfer durable) throws IOException;
+    }
+
+    private boolean publish(MinecraftShelterStorageProbe.PreparedTransfer prepared, DirectorySync host,
+            CheckpointWriter checkpoint) {
         checkOwner();
         if (recoveryOnly || phase != Phase.NEW || !prepared.selected(selected)) return false;
         var admission = memory.reserve(JOURNAL_BYTES).ok().toOptional();
@@ -99,7 +127,9 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
         try {
             if (!pending.submit(() -> {
                 try (lease) {
-                    return ok(new Published(prepared.publish(path, host)));
+                    var durable = prepared.publish(path, host);
+                    checkpoint.write(durable);
+                    return ok(new Published(durable));
                 } catch (IOException failure) {
                     return err(failure);
                 }
@@ -211,7 +241,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     Option<MinecraftSavedShelterObservation.StoragePhysicalEvidence> savedForLiveOrder(
             ShelterStorageTransferJournal.Selection current, Path path) {
         checkOwner();
-        return recoveryOnly ? none() : savedAt(current, path);
+        return checkpointedOrder ? savedAt(current, path) : none();
     }
 
     boolean claimRecovery(ShelterStorageTransferJournal.Selection current, Path path, String identity) {

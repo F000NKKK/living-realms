@@ -17,7 +17,7 @@ import static java.util.Objects.requireNonNull;
 
 /** Detached storage relocation proposal. Never transfers an item or permits a world write by itself. */
 public final class ShelterStorageRelocation {
-    private static final int MAX_BUFFERS = 16;
+    static final int MAX_BUFFERS = 16;
     private static final int MAX_SLOTS = StorageStockSnapshot.MAX_SLOTS;
     private static final int STACK_DIGEST_LENGTH = 64;
     private static final int PLAN_BYTES_PER_SLOT = 64;
@@ -120,6 +120,12 @@ public final class ShelterStorageRelocation {
             return confirmed >= 0 && confirmed < transfers.size() && original.site().equals(sourceNow.site())
                     && moveToBuffer(confirmed).isSomeAnd(pending::equals)
                     && matchesProgress(sourceNow, stored, confirmed + 1, false);
+        }
+
+        /** Reconstruct a checkpoint address only. Live admission still requires complete observations. */
+        Option<SlotMove> checkpointMove(int ordinal) {
+            if (ordinal < 0 || ordinal >= 2 * transfers.size()) return none();
+            return ordinal < transfers.size() ? moveToBuffer(ordinal) : moveToRestored(ordinal - transfers.size());
         }
 
         private Option<SlotMove> moveToBuffer(int confirmed) {
