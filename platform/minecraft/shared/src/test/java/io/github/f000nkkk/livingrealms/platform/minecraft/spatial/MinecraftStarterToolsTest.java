@@ -218,6 +218,22 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void rejectsEmptyDuplicateAndUnorderedCraftingSlots() {
+        var bin = new SimpleContainer(stack(Items.OAK_LOG, 3), ItemStack.EMPTY);
+        var tier = MinecraftStarterTools.Tier.WOODEN;
+        var first = new MinecraftStarterTools.Slot(0, bin.getItem(0), stack(Items.OAK_LOG, 1));
+        var second = new MinecraftStarterTools.Slot(1, ItemStack.EMPTY, stack(Items.STICK, 2));
+        for (var slots : List.of(List.<MinecraftStarterTools.Slot>of(),
+                List.of(first, first), List.of(second, first))) {
+            assertFalse(MinecraftStarterTools.current(bin, new MinecraftStarterTools.Plan(tier, slots)));
+        }
+        assertTrue(MinecraftStarterTools.current(bin,
+                new MinecraftStarterTools.Plan(tier, List.of(first, second))));
+        assertEquals(3, bin.getItem(0).getCount());
+        assertTrue(bin.getItem(1).isEmpty());
+    }
+
+    @Test
     void craftingPlanRespectsContainerSpecificStackLimit() {
         var limited = new SimpleContainer(8) {
             @Override
