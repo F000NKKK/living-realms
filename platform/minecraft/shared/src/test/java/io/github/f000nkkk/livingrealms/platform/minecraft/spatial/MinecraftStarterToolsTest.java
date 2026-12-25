@@ -131,6 +131,18 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void refusesMissingToolOutputBeforeAllocatingIngredients() {
+        var bin = new SimpleContainer(stack(Items.OAK_LOG, 4), ItemStack.EMPTY, ItemStack.EMPTY);
+        var missing = new MinecraftStarterTools.Output(ItemStack.EMPTY, stack(Items.OAK_PLANKS, 3),
+                stack(Items.STICK, 2));
+        assertTrue(MinecraftStarterTools.plan(bin, missing, MinecraftStarterTools.Tier.WOODEN).isNone());
+        assertTrue(MinecraftStarterTools.plan(null, result(), MinecraftStarterTools.Tier.WOODEN).isNone());
+        assertEquals(4, bin.getItem(0).getCount());
+        assertTrue(bin.getItem(1).isEmpty());
+        assertTrue(bin.getItem(2).isEmpty());
+    }
+
+    @Test
     void refusesMissingLogsOrAnyUnstorableResult() {
         var shortage = new SimpleContainer(stack(Items.OAK_LOG, 1), ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY);
         var full = new SimpleContainer(stack(Items.OAK_LOG, 2), stack(Items.COBBLESTONE, 64));
