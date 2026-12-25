@@ -274,6 +274,7 @@ final class MinecraftShelterStorageOrder {
         checkOwner();
         phase = Phase.HOLD;
         pending = null;
+        if (admittedCycle != null) admittedCycle.revoke();
     }
 
     /** Shutdown drains the admitted cycle before discarding its ownership. */
