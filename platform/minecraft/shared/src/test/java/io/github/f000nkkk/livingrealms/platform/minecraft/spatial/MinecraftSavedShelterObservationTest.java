@@ -690,6 +690,7 @@ final class MinecraftSavedShelterObservationTest {
                 var freshTarget = orderContents(move.target(), to, registries);
                 assertTrue(order.confirm(scope, step, cycle, returning ? freshTarget : freshSource,
                         List.of(returning ? freshSource : freshTarget)));
+                assertEquals(MinecraftShelterStorageCycle.Phase.CLOSED, cycle.phase());
                 assertFalse(order.confirm(scope, step, cycle, active, buffers));
             } else {
                 order.hold();
