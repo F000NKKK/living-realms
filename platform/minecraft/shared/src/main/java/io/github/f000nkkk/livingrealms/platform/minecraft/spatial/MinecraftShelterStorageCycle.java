@@ -239,6 +239,13 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     }
 
     /** Startup only, with writes excluded. Even a refused reservation leaves this cycle read-only. */
+    boolean verifyInterruptedSave(QuiescentSave saved, ShelterStorageCheckpoint.Current cursor,
+            Path expectedJournal) {
+        checkOwner();
+        return journal.equals(expectedJournal.toAbsolutePath().normalize())
+                && verifyInterruptedSave(saved, cursor);
+    }
+
     boolean verifyInterruptedSave(QuiescentSave saved, ShelterStorageCheckpoint.Current cursor) {
         checkOwner();
         if (phase != Phase.NEW) return false;
