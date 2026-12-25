@@ -85,6 +85,23 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void automaticProcessedToolOrdersRequireDemandAndCurrentIngredientsButNoLogs() {
+        for (var tier : List.of(MinecraftStarterTools.Tier.STONE, MinecraftStarterTools.Tier.IRON)) {
+            var head = tier == MinecraftStarterTools.Tier.STONE ? Items.COBBLESTONE : Items.IRON_INGOT;
+            var tool = tier == MinecraftStarterTools.Tier.STONE ? Items.STONE_PICKAXE : Items.IRON_PICKAXE;
+            var bin = new SimpleContainer(stack(head, 3), stack(Items.STICK, 2));
+            var output = new MinecraftStarterTools.Output(stack(tool, 1), ItemStack.EMPTY, ItemStack.EMPTY);
+            var plan = MinecraftStarterTools.plan(bin, output, tier).toOptional().orElseThrow();
+            assertTrue(MinecraftStarterTools.automaticPlanCurrent(bin, plan, true));
+            assertFalse(MinecraftStarterTools.automaticPlanCurrent(bin, plan, false));
+            assertEquals(3, bin.getItem(0).getCount());
+            assertEquals(2, bin.getItem(1).getCount());
+            bin.getItem(1).shrink(1);
+            assertFalse(MinecraftStarterTools.automaticPlanCurrent(bin, plan, true));
+        }
+    }
+
+    @Test
     void timberDemandStopsAtFourLogsOrWhenMiningToolArrives() {
         var depot = new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(0, 0, 0);
         for (int logs = 0; logs < 4; logs++) {
