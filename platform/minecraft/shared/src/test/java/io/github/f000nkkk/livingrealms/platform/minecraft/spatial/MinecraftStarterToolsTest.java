@@ -181,6 +181,26 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void approvedSnapshotsCannotBeChangedThroughMutableStacksOrList() {
+        var before = stack(Items.OAK_LOG, 3);
+        var after = stack(Items.OAK_LOG, 1);
+        var slots = new java.util.ArrayList<MinecraftStarterTools.Slot>();
+        slots.add(new MinecraftStarterTools.Slot(0, before, after));
+        var plan = new MinecraftStarterTools.Plan(MinecraftStarterTools.Tier.WOODEN, slots);
+        before.shrink(2);
+        after.grow(5);
+        slots.clear();
+        var slot = plan.slots().getFirst();
+        slot.before().shrink(2);
+        slot.after().grow(5);
+        assertEquals(3, slot.before().getCount());
+        assertEquals(1, slot.after().getCount());
+        assertThrows(UnsupportedOperationException.class, () -> plan.slots().clear());
+        assertTrue(MinecraftStarterTools.current(
+                new SimpleContainer(stack(Items.OAK_LOG, 3)), plan));
+    }
+
+    @Test
     void craftingPlanRespectsContainerSpecificStackLimit() {
         var limited = new SimpleContainer(8) {
             @Override
