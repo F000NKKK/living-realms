@@ -146,4 +146,28 @@ final class ShelterSequencePreflightTest {
         assertEquals(0, budget.reservedBytes());
     }
 
+
+    @Test
+    void rejectsStartInsidePlanEvenWhenTerrainWouldAdmitIt() {
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        var model = terrain(p -> fail("invalid start must not inspect footprint"),
+                p -> fail("inside-plan stance must not be queried"),
+                (from, to) -> fail("invalid start must not route"));
+        assertEquals(new ShelterSequencePreflight.Failure(0, ShelterSequencePreflight.Cause.INVALID_START),
+                ShelterSequencePreflight.verify(plan(), TERRITORY, ORIGIN, budget, model)
+                        .err().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void refusedScratchAdmissionDoesNotLeakMemoryOrReadEdges() {
+        var budget = new MemoryBudget(1);
+        var model = terrain(p -> true, p -> true,
+                (from, to) -> fail("refused search must not read edges"));
+        var distant = new BlockPoint(-8, 64, -8);
+        assertEquals(new ShelterSequencePreflight.Failure(0, ShelterSequencePreflight.Cause.NO_STAND),
+                ShelterSequencePreflight.verify(plan(), TERRITORY, distant, budget, model)
+                        .err().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+    }
 }
