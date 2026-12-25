@@ -111,6 +111,18 @@ public final class ShelterStorageRelocation {
         public Option<SlotMove> nextToBuffer(int confirmed, Observation sourceNow, List<Observation> stored) {
             if (confirmed < 0 || confirmed >= transfers.size() || !original.site().equals(sourceNow.site())
                     || !matchesProgress(sourceNow, stored, confirmed, false)) return none();
+            return moveToBuffer(confirmed);
+        }
+
+        /** Check the full post-move image. This supplies evidence only, never a save receipt or replay permit. */
+        public boolean matchesBufferedMove(int confirmed, SlotMove pending, Observation sourceNow,
+                List<Observation> stored) {
+            return confirmed >= 0 && confirmed < transfers.size() && original.site().equals(sourceNow.site())
+                    && moveToBuffer(confirmed).isSomeAnd(pending::equals)
+                    && matchesProgress(sourceNow, stored, confirmed + 1, false);
+        }
+
+        private Option<SlotMove> moveToBuffer(int confirmed) {
             var step = transfers.get(confirmed);
             return original.slots().get(step.originalSlot()).map(stack -> new SlotMove(original.site(),
                     step.originalSlot(), buffers.get(step.buffer()), step.bufferSlot(), stack));
@@ -124,6 +136,18 @@ public final class ShelterStorageRelocation {
         public Option<SlotMove> nextToRestored(int confirmed, Observation destination, List<Observation> stored) {
             if (confirmed < 0 || confirmed >= transfers.size() || !restored.equals(destination.site())
                     || !matchesProgress(destination, stored, confirmed, true)) return none();
+            return moveToRestored(confirmed);
+        }
+
+        /** Check the full post-move image. This supplies evidence only, never a save receipt or replay permit. */
+        public boolean matchesRestoredMove(int confirmed, SlotMove pending, Observation destination,
+                List<Observation> stored) {
+            return confirmed >= 0 && confirmed < transfers.size() && restored.equals(destination.site())
+                    && moveToRestored(confirmed).isSomeAnd(pending::equals)
+                    && matchesProgress(destination, stored, confirmed + 1, true);
+        }
+
+        private Option<SlotMove> moveToRestored(int confirmed) {
             var step = transfers.get(confirmed);
             return original.slots().get(step.originalSlot()).map(stack -> new SlotMove(buffers.get(step.buffer()),
                     step.bufferSlot(), restored, step.originalSlot(), stack));

@@ -89,8 +89,11 @@ final class ShelterStorageRelocationTest {
             assertEquals(source, move.source());
             assertEquals(i, move.sourceSlot());
             assertEquals(i == 27 ? emerald : STACK, move.expected());
+            assertFalse(plan.matchesBufferedMove(i, move, sourceNow, observed.get()));
             buffers.get(i / 27).set(move.targetSlot(), origin.set(i, none()));
-            assertTrue(plan.nextToBuffer(i, new ShelterStorageRelocation.Observation(source, origin), observed.get()).isNone());
+            var after = new ShelterStorageRelocation.Observation(source, origin);
+            assertTrue(plan.matchesBufferedMove(i, move, after, observed.get()));
+            assertTrue(plan.nextToBuffer(i, after, observed.get()).isNone());
         }
         assertTrue(plan.canRemoveOriginal(new ShelterStorageRelocation.Observation(source, origin), observed.get()));
         var restoredSlots = slots(54, 0);
@@ -101,9 +104,11 @@ final class ShelterStorageRelocationTest {
             assertEquals(target, move.target());
             assertEquals(i, move.targetSlot());
             assertEquals(i == 27 ? emerald : STACK, move.expected());
+            assertFalse(plan.matchesRestoredMove(i, move, restored, observed.get()));
             restoredSlots.set(i, buffers.get(i / 27).set(move.sourceSlot(), none()));
-            assertTrue(plan.nextToRestored(i, new ShelterStorageRelocation.Observation(target, restoredSlots),
-                    observed.get()).isNone());
+            var after = new ShelterStorageRelocation.Observation(target, restoredSlots);
+            assertTrue(plan.matchesRestoredMove(i, move, after, observed.get()));
+            assertTrue(plan.nextToRestored(i, after, observed.get()).isNone());
         }
         assertEquals(originalState.slots(), restoredSlots);
         assertTrue(plan.canRemoveBuffers(new ShelterStorageRelocation.Observation(target, restoredSlots), observed.get()));
@@ -317,4 +322,75 @@ final class ShelterStorageRelocationTest {
         assertEquals(0, budget.reservedBytes());
     }
 
+    @Test
+    void maximumCandidateListSelectsLargestFirstWithinExactScratchBudget() {
+        var original = new ShelterStorageRelocation.Observation(doubleChest(1), slots(54, 28));
+        var target = doubleChest(7);
+        var candidates = new ArrayList<ShelterStorageRelocation.Site>();
+        for (int x = -10; x < 0; x++) candidates.add(barrel(x));
+        for (int x = 10; x < 15; x++) candidates.add(barrel(x));
+        var largest = doubleChest(17);
+        candidates.add(largest);
+        assertEquals(16, candidates.size());
+        int bytes = (original.site().slots() + candidates.size()) * 64;
+        var shortBudget = new MemoryBudget(bytes - 1);
+        assertTrue(ShelterStorageRelocation.plan(original, WORK, TERRITORY, target, candidates, shortBudget)
+                .isErrAnd(ShelterStorageRelocation.Failure.MEMORY_REFUSED::equals));
+        assertEquals(0, shortBudget.reservedBytes());
+        var budget = new MemoryBudget(bytes);
+        var plan = ShelterStorageRelocation.plan(original, WORK, TERRITORY, target, candidates, budget)
+                .ok().toOptional().orElseThrow();
+        assertEquals(List.of(largest), plan.buffers());
+        assertEquals(28, plan.transfers().size());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void postMoveEvidenceBindsTheExactStepAndAllUnrelatedSlots() {
+        var source = doubleChest(4);
+        var target = doubleChest(7);
+        var buffer = barrel(10);
+        var contents = slots(54, 0);
+        contents.set(53, some(STACK));
+        var original = new ShelterStorageRelocation.Observation(source, contents);
+        var budget = new MemoryBudget(5000);
+        var buffers = List.of(buffer);
+        // The restored chest must also avoid the half of the source outside WORK.
+        assertTrue(ShelterStorageRelocation.plan(original, WORK, TERRITORY, doubleChest(5), buffers, budget)
+                .isErrAnd(ShelterStorageRelocation.Failure.INVALID_DESTINATION::equals));
+        var plan = ShelterStorageRelocation.plan(original, WORK, TERRITORY, target, buffers, budget)
+                .ok().toOptional().orElseThrow();
+        var emptySource = new ShelterStorageRelocation.Observation(source, slots(54, 0));
+        var emptyTarget = new ShelterStorageRelocation.Observation(target, slots(54, 0));
+        var restored = new ShelterStorageRelocation.Observation(target, contents);
+        var empty = List.of(new ShelterStorageRelocation.Observation(buffer, slots(27, 0)));
+        var full = List.of(new ShelterStorageRelocation.Observation(buffer, slots(27, 1)));
+        var outbound = plan.nextToBuffer(0, original, empty).toOptional().orElseThrow();
+        var inbound = plan.nextToRestored(0, emptyTarget, full).toOptional().orElseThrow();
+        assertEquals(53, outbound.sourceSlot());
+        assertEquals(53, inbound.targetSlot());
+        assertTrue(plan.matchesBufferedMove(0, outbound, emptySource, full));
+        assertTrue(plan.matchesRestoredMove(0, inbound, restored, empty));
+        for (int cursor : new int[]{-1, 1, Integer.MAX_VALUE}) {
+            assertFalse(plan.matchesBufferedMove(cursor, outbound, emptySource, full));
+            assertFalse(plan.matchesRestoredMove(cursor, inbound, restored, empty));
+        }
+        assertFalse(plan.matchesBufferedMove(0, outbound, emptyTarget, full));
+        assertFalse(plan.matchesRestoredMove(0, inbound, original, empty));
+        assertFalse(plan.matchesBufferedMove(0, inbound, emptySource, full));
+        assertFalse(plan.matchesRestoredMove(0, outbound, restored, empty));
+        var changed = new ShelterStorageRelocation.Stack(STACK.item(), STACK.count(), "cd".repeat(32));
+        assertFalse(plan.matchesBufferedMove(0, new ShelterStorageRelocation.SlotMove(
+                source, 53, buffer, 0, changed), emptySource, full));
+        assertFalse(plan.matchesRestoredMove(0, new ShelterStorageRelocation.SlotMove(
+                buffer, 0, target, 53, changed), restored, empty));
+        var extra = slots(27, 1);
+        extra.set(26, some(STACK));
+        assertFalse(plan.matchesBufferedMove(0, outbound, emptySource,
+                List.of(new ShelterStorageRelocation.Observation(buffer, extra))));
+        contents.set(0, some(STACK));
+        assertFalse(plan.matchesRestoredMove(0, inbound,
+                new ShelterStorageRelocation.Observation(target, contents), empty));
+        assertEquals(0, budget.reservedBytes());
+    }
 }
