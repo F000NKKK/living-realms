@@ -73,6 +73,15 @@ final class MinecraftStarterTools {
         return false;
     }
 
+    /** Check whether existing processed materials can bootstrap a tool without harvesting logs. */
+    static boolean hasProcessedIngredients(Container stock, Tier tier) {
+        if (stock == null || tier == Tier.WOODEN) return false;
+        var snapshot = NonNullList.withSize(stock.getContainerSize(), ItemStack.EMPTY);
+        for (int i = 0; i < snapshot.size(); i++) snapshot.set(i, stock.getItem(i).copy());
+        var head = tier == Tier.IRON ? Items.IRON_INGOT : Items.COBBLESTONE;
+        return take(snapshot, head, HEAD_ITEMS) && take(snapshot, Items.STICK, STICKS_FOR_PICKAXE);
+    }
+
     static boolean needsStarterLogs(io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch.Stock stock,
             boolean suitableTool) {
         return !suitableTool && io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch.needsRestock(
