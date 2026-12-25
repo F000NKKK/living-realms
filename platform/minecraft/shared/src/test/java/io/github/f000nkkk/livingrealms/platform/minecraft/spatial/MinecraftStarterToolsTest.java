@@ -33,6 +33,23 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void recipeOutputOwnsIndependentStackSnapshots() {
+        var pickaxe = stack(Items.WOODEN_PICKAXE, 1);
+        var planks = stack(Items.OAK_PLANKS, 3);
+        var sticks = stack(Items.STICK, 2);
+        var output = new MinecraftStarterTools.Output(pickaxe, planks, sticks);
+        pickaxe.setCount(0);
+        planks.setCount(1);
+        sticks.setCount(1);
+        output.pickaxe().setCount(0);
+        output.planks().setCount(64);
+        output.sticks().setCount(64);
+        assertEquals(1, output.pickaxe().getCount());
+        assertEquals(3, output.planks().getCount());
+        assertEquals(2, output.sticks().getCount());
+    }
+
+    @Test
     void automaticToolDemandPreservesLogsAndSkipsExistingMiningTools() {
         assertFalse(MinecraftStarterTools.needsStarterPickaxe(null));
         var bin = new SimpleContainer(stack(Items.OAK_LOG, 3), ItemStack.EMPTY, ItemStack.EMPTY);
