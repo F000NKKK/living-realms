@@ -88,6 +88,19 @@ final class MinecraftStarterTools {
                 stock, AUTOMATIC_LOG_TARGET);
     }
 
+    /** Select the first feasible registered recipe, preserving the wooden bootstrap reserve. */
+    static Option<Plan> automaticPlan(ServerLevel world, Container stock, boolean supplyNeeded) {
+        if (!supplyNeeded || stock == null || MinecraftWorkTools.forBlock(stock,
+                net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 1).isSome()) return none();
+        for (var tier : List.of(Tier.STONE, Tier.IRON, Tier.WOODEN)) {
+            if (tier == Tier.WOODEN ? !needsStarterPickaxe(stock, false)
+                    : !hasProcessedIngredients(stock, tier)) continue;
+            var candidate = vanilla(world, tier).andThen(output -> plan(stock, output, tier));
+            if (candidate.isSome()) return candidate;
+        }
+        return none();
+    }
+
     static Option<Output> vanilla(ServerLevel world, Tier tier) {
         if (tier == Tier.STONE || tier == Tier.IRON) {
             var head = tier == Tier.STONE ? Items.COBBLESTONE : Items.IRON_INGOT;
