@@ -625,6 +625,12 @@ final class MinecraftSavedShelterObservationTest {
             assertFalse(order.begin(stale, step, cycle, prepared, DirectorySync::forceNio));
             assertTrue(worker.isEmpty());
             assertTrue(order.begin(scope, step, cycle, prepared, DirectorySync::forceNio));
+            try (var competing = new MinecraftShelterStorageCycle(selection, step.journal(), memory, worker::add)) {
+                var duplicate = MinecraftShelterStorageProbe.prepareSlots(selection, from, to, registries)
+                        .toOptional().orElseThrow();
+                assertFalse(order.begin(scope, step, competing, duplicate, DirectorySync::forceNio));
+                assertEquals(1, worker.size());
+            }
             worker.remove().run();
             assertEquals(MinecraftShelterStorageCycle.Phase.READY, cycle.poll());
             assertTrue(Files.isRegularFile(key.file(directory)));
