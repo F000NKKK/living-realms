@@ -637,6 +637,17 @@ final class MinecraftSavedShelterObservationTest {
                     assertTrue(Files.isRegularFile(key.file(isolated)));
                 }
                 assertEquals(0, memory.reservedBytes());
+                var revokedPath = Files.createDirectory(directory.resolve("revoked-cycle")).resolve(step.journal().getFileName());
+                try (var revoked = new MinecraftShelterStorageCycle(selection, revokedPath, memory, worker::add)) {
+                    assertTrue(revoked.begin(prepared, DirectorySync::forceNio));
+                    revoked.revoke();
+                    worker.remove().run();
+                    assertEquals(MinecraftShelterStorageCycle.Phase.READY, revoked.poll());
+                    assertTrue(revoked.publishedIdentity().isNone());
+                    assertFalse(revoked.apply(selection, ignored -> fail("Revoked cycle must not edit inventory")));
+                    assertTrue(Files.isRegularFile(revokedPath));
+                }
+                assertEquals(0, memory.reservedBytes());
             }
             assertFalse(order.begin(stale, step, cycle, prepared, DirectorySync::forceNio));
             assertTrue(worker.isEmpty());
@@ -680,6 +691,10 @@ final class MinecraftSavedShelterObservationTest {
                 assertTrue(order.confirm(scope, step, cycle, returning ? freshTarget : freshSource,
                         List.of(returning ? freshSource : freshTarget)));
                 assertFalse(order.confirm(scope, step, cycle, active, buffers));
+            } else {
+                order.hold();
+                assertFalse(session.beginLookup(scope, directory, memory));
+                assertTrue(reads.isEmpty());
             }
         }
         // Recreate the pending step from the independently addressed file.
