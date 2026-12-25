@@ -44,6 +44,7 @@ final class MinecraftShelterStorageOrder {
         /** A failed lookup retains the order for retry. Never admit a new write from missing evidence. */
         boolean beginLookup(Scope scope, Path directory, MemoryBudget memory) {
             if (!available() || loaded != null) return false;
+            if (active != null && !active.recoveryReady()) return false;
             var path = directory.toAbsolutePath().normalize();
             if (active != null && (!active.scope.equals(scope) || !active.journalDirectory.equals(path))) return false;
             if (recovering != null && (!recovering.equals(scope) || !recoveryDirectory.equals(path))) return false;
@@ -252,6 +253,14 @@ final class MinecraftShelterStorageOrder {
     }
 
     /** Shutdown drains the admitted cycle before discarding its ownership. */
+    private boolean recoveryReady() {
+        checkOwner();
+        if (admittedCycle == null) return true;
+        if (admittedCycle.phase() != MinecraftShelterStorageCycle.Phase.CLOSED) return false;
+        admittedCycle = null;
+        return true;
+    }
+
     private void closeForShutdown() {
         checkOwner();
         hold();
