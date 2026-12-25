@@ -21,7 +21,12 @@ For each development increment, update this file in the same commit, split the a
 - [ ] Execute the [Alpha acceptance checklist](docs/alpha-acceptance.md) on an ordinary Fabric client with default settings; fix blockers before tagging a release. Record actual build, installation, save/reload and gameplay evidence. Do not equate implementation with acceptance.
 - [ ] Complete command-free founding, starter material supply and autonomous construction/food/rest cycle; remove remaining player-dependent recovery and resolve unsafe transport retirement before using generic logistics as a release dependency.
 
-## Current increment: independent builder travel
+## Current increment: playable Fabric first-house loop
+
+- [ ] Prioritize the ordinary founding-to-first-house acceptance path over further optional infrastructure. Run the installed Fabric JAR with an empty authorized depot, designated grove/quarry and workbench; record the first failing gameplay transition, fix it, and repeat. Keep resource custody, authorization and recovery requirements intact.
+- [ ] Record native acceptance separately from unit tests; do not require obstructing-storage relocation or generic transport for an unobstructed starter site.
+
+## Independent builder travel and outstanding infrastructure
 
 - [x] Replace the fixed five-minute starter-build cutoff during legitimate supply waits: renew the active order lease only while its exact authorized quarry remains valid and the same order has outstanding dispatch demand; also renew on each paid placement. Keep ordinary expiry when no valid supply demand exists, preserve the order token/cursor/journal, and retain all live owner/site/stock checks. Centralize monotonic lease extension, saturate at `Long.MAX_VALUE` rather than wrapping, and test ineligible, non-shortening and overflow boundaries. Native long-duration supply and restart acceptance remain open; CI pending.
 
