@@ -739,7 +739,12 @@ final class MinecraftSavedShelterObservationTest {
             assertTrue(invalid.saved(selection).isNone());
         }
         try (var recovery = new MinecraftShelterStorageCycle(savedStep, step.journal(), memory, worker::add)) {
-            assertTrue(recovery.verifyInterruptedSave(save, cursor));
+            assertFalse(session.beginVerification(stale, recovery, save));
+            assertTrue(session.beginVerification(scope, recovery, save));
+            try (var duplicate = new MinecraftShelterStorageCycle(savedStep, step.journal(), memory, worker::add)) {
+                assertFalse(session.beginVerification(scope, duplicate, save));
+                assertEquals(1, worker.size());
+            }
             assertFalse(recovery.begin(prepared, DirectorySync::forceNio));
             assertFalse(recovery.apply(selection, ignored -> fail("Recovery must never replay a transfer")));
             assertTrue(session.resume(scope, directory, pending,
@@ -769,9 +774,8 @@ final class MinecraftSavedShelterObservationTest {
             assertTrue(session.resume(scope, directory, pending,
                     recovery, active, buffers).isNone());
             try (var competing = new MinecraftShelterStorageOrder.Session(reads::add)) {
-                assertTrue(competing.beginLookup(scope, directory, memory));
-                reads.remove().run();
-                assertTrue(competing.pollLookup().isSomeAnd(result -> result.isOk()));
+                assertFalse(competing.beginLookup(scope, directory, memory));
+                assertTrue(reads.isEmpty());
                 assertTrue(competing.resume(scope, directory, pending, recovery, active, buffers).isNone());
             }
             assertTrue(worker.isEmpty());
