@@ -26,9 +26,19 @@ final class MinecraftStarterTools {
     static final int AUTOMATIC_LOG_TARGET = LOGS * 2;
 
     record Output(ItemStack pickaxe, ItemStack planks, ItemStack sticks) {}
-    record Slot(int index, ItemStack before, ItemStack after) {}
+    record Slot(int index, ItemStack before, ItemStack after) {
+        Slot {
+            before = before.copy();
+            after = after.copy();
+        }
+
+        @Override public ItemStack before() { return before.copy(); }
+        @Override public ItemStack after() { return after.copy(); }
+    }
     enum Tier { WOODEN, STONE, IRON }
-    record Plan(Tier tier, List<Slot> slots) {}
+    record Plan(Tier tier, List<Slot> slots) {
+        Plan { slots = List.copyOf(slots); }
+    }
 
     private MinecraftStarterTools() {}
 
